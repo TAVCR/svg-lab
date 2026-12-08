@@ -1,0 +1,22 @@
+SVG LAB
+
+Aplicación local para convertir una imagen a SVG mediante Unlimited-SVG de Baidu, con respaldo raster-a-vector para composiciones complejas.
+
+Inicio desde el escritorio: abre "SVG LAB.bat". El servicio escucha únicamente en http://127.0.0.1:8765 y la pestaña se abre al estar listo.
+Cierre: abre "Detener SVG LAB.bat". El modelo se ejecuta como proceso independiente durante cada generación y termina al finalizar; el servidor web permanece ligero mientras está inactivo.
+Entrada de imagen: puedes elegir o arrastrar un archivo, pegar una imagen con Ctrl+V sobre la dashboard o usar el botón "Pegar imagen del portapapeles". El botón puede pedir permiso de portapapeles al navegador; si se deniega, usa Ctrl+V.
+
+Archivos de la app: K:\LOCAL IA MODELS\SVG LAB
+Modelo y entorno reutilizados: K:\LOCAL IA MODELS\Unlimited-SVG y /root/unlimited-svg/.venv-svg-hf en WSL Ubuntu. Si el modelo devuelve un SVG vacío o inválido, VTracer 1.0 vectoriza localmente la imagen como respaldo (/root/unlimited-svg/.venv-vtracer). En imágenes con textura, este trazado puede crear miles de formas y archivos grandes, a cambio de conservar más detalle.
+Motores: “Local automático” prueba Unlimited-SVG y usa VTracer si la salida no sirve; “Codex CLI” usa la sesión iniciada en Windows y envía la imagen a OpenAI únicamente al seleccionarlo; “ChatGPT API” es opcional y necesita OPENAI_API_KEY en el entorno del servidor. Al seleccionar un motor de OpenAI se puede elegir el modelo. Codex usa el catálogo que reporta el CLI instalado y empieza con GPT-6.2 Astra para estos trazados detallados. OpenAI recomienda GPT-6.2 Astra para trabajos de razonamiento complejos y GPT-6.2 Sol para trabajo general. [Catálogo y selección de modelos](https://developers.openai.com/api/docs/guides/model-selection)
+Pesos locales: K:\LOCAL IA MODELS\Unlimited-SVG\huggingface
+Resultados temporales: K:\LOCAL IA MODELS\SVG LAB\data\jobs. SVG y preview de la imagen que reportó el fallo: K:\LOCAL IA MODELS\SVG LAB\outputs.
+
+La barra indica un porcentaje estimado durante el trazado. El modelo no publica un total de tokens/pasos; SVG LAB solo marca 100% cuando el SVG pasó la validación. Las salidas usan contornos vectoriales para el texto, no texto tipográfico vivo.
+
+
+Flujo dirigido
+---------------
+Usa Vectorizar con Sol para comenzar con Baidu local sobre la imagen completa y revisar visualmente cada SVG con Sol. El historial muestra los intentos, la decisión de Sol y la imagen de revisión ampliada. Sol compara cada nuevo SVG con la referencia y la mejor versión anterior. El porcentaje local es orientativo. Cada nuevo intento requiere aprobación del usuario, en orden Potrace, VTracer, Qwen4 local, Sol por CLI y Astra por CLI. La casilla de generación con OpenAI controla la escalada. El análisis de Sol usa la sesión de Codex y recibe la referencia y los candidatos.
+
+El botón Descargar SVG entrega contornos escalables. El PNG de 3840 px es una exportación aparte, con el lado mayor de 3840 píxeles. Los resultados con texto dependiente de una fuente o raster incrustado quedan excluidos como entregables vectoriales.

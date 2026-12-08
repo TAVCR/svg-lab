@@ -1,0 +1,20 @@
+# Datos de usuario y trabajos generados (privados, grandes)
+data/
+outputs/
+logs/
+*.log
+server.pid
+
+# Python
+__pycache__/
+*.pyc
+*.pyo
+.venv*/
+
+# Windows
+Thumbs.db
+Desktop.ini
+
+# Editores
+.vscode/
+.idea/

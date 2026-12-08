@@ -1,0 +1,334 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#e8eef0">
+  <meta name="description" content="Convierte imágenes en SVG localmente con Unlimited-SVG.">
+  <title>SVG LAB · Vectorización local</title>
+  <link rel="stylesheet" href="/static/styles.css?v=responsive-controls-14">
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="/" aria-label="SVG LAB, inicio">
+      <span class="brand-mark" aria-hidden="true">
+        <svg viewBox="0 0 40 40" fill="none">
+          <path d="M6 8h10v10H6zM24 8h10v10H24zM6 26h10v10H6zM24 26h10v10H24z" stroke="currentColor" stroke-width="2"/>
+          <path d="M16 13h8M11 18v8m18-8v8m-13 5h8" stroke="currentColor" stroke-width="2"/>
+          <circle cx="20" cy="20" r="2.4" fill="currentColor"/>
+        </svg>
+      </span>
+      <span class="brand-copy"><strong>SVG LAB</strong><small>Vectorización local</small></span>
+    </a>
+    <div class="system-status" id="systemStatus" aria-live="polite">
+      <span class="status-dot is-checking"></span><span id="systemStatusText">Revisando el entorno</span>
+    </div>
+  </header>
+
+  <main class="shell">
+    <section class="intro" aria-labelledby="pageTitle">
+      <div class="intro-copy">
+        <p class="eyebrow"><span class="eyebrow-line"></span><span id="engineEyebrow">Unlimited-SVG · Baidu</span></p>
+        <h1 id="pageTitle">De imagen a vector,<br><span>en tu equipo.</span></h1>
+        <p class="intro-text" id="introText">Vectoriza una captura, ilustración, diagrama o logo. El modo local conserva la imagen en esta PC.</p>
+      </div>
+      <div class="local-chip"><span class="chip-glyph">↗</span><span><b id="privacyTitle">Sin envío a la nube</b><small id="privacyDetail">GPU local · WSL 2</small></span></div>
+    </section>
+
+    <div class="workspace">
+      <section class="input-panel" aria-labelledby="inputHeading">
+        <div class="section-heading">
+          <div><p class="section-index">Archivo</p><h2 id="inputHeading">Elige una imagen</h2></div>
+          <span class="format-note">PNG · JPG · WEBP · BMP · TIFF</span>
+        </div>
+
+        <div class="dropzone" id="dropzone" tabindex="0" role="button" aria-label="Seleccionar o arrastrar una imagen">
+          <input id="fileInput" type="file" accept="image/png,image/jpeg,image/webp,image/bmp,image/tiff" hidden>
+          <div class="drop-visual" aria-hidden="true">
+            <svg viewBox="0 0 96 72" fill="none">
+              <path d="M9 8h78v56H9z" stroke="currentColor" stroke-width="1.5"/>
+              <path d="m16 55 18-19 12 12 11-13 22 20" stroke="currentColor" stroke-width="2"/>
+              <circle cx="67" cy="22" r="5" stroke="currentColor" stroke-width="2"/>
+              <path d="M48 22v23m-8-8 8-8 8 8" stroke="#007C78" stroke-width="2.5"/>
+              <circle cx="48" cy="45" r="2.5" fill="#007C78"/>
+            </svg>
+          </div>
+          <p class="drop-title">Arrastra tu archivo aquí</p>
+          <p class="drop-subtitle">o <span>búscalo en el equipo</span></p>
+          <p class="file-limit">También puedes pegar una imagen con Ctrl + V</p>
+          <p class="file-limit">Máximo 25 MB · una imagen por generación</p>
+        </div>
+        <button class="paste-button" id="pasteButton" type="button">Pegar imagen del portapapeles</button>
+
+        <div class="selected-file" id="selectedFile" hidden>
+          <img id="sourceThumb" alt="Vista previa de la imagen seleccionada">
+          <div class="file-copy"><strong id="sourceName">imagen.png</strong><span id="sourceMeta">PNG · 300 × 100 px</span></div>
+          <button class="icon-button" id="removeFile" type="button" aria-label="Quitar imagen">×</button>
+        </div>
+
+        <fieldset id="initialEngine">
+          <legend>Motores para generar desde la imagen original</legend>
+          <label><input type="checkbox" id="allEngines"> Seleccionar todos</label>
+          <div id="engineChoices"></div>
+          <label class="field-label" for="baiduExact">Regiones para Qwen4</label>
+          <select class="select-control" id="baiduExact" aria-describedby="baiduRegionsHelp">
+            <option value="0">Automático</option>
+            <option value="1">1 región</option>
+            <option value="2">2 regiones</option>
+            <option value="3">3 regiones</option>
+            <option value="4">4 regiones</option>
+            <option value="5">5 regiones</option>
+            <option value="6">6 regiones</option>
+            <option value="7">7 regiones</option>
+            <option value="8">8 regiones</option>
+            <option value="9">9 regiones</option>
+            <option value="10">10 regiones</option>
+            <option value="11">11 regiones</option>
+            <option value="12">12 regiones</option>
+          </select>
+          <p class="field-help" id="baiduRegionsHelp">Se aplica a Baidu por partes. Podrás ajustar los recortes antes de vectorizar.</p>
+        </fieldset>
+        <div class="actions primary-actions">
+          <button class="secondary-button" id="previewRegionsButton" type="button" disabled>Previsualizar regiones</button>
+          <button class="primary-button" id="directButton" type="button" disabled>Generar SVG seleccionados</button>
+          <button class="secondary-button" id="cancelButton" type="button" hidden>Cancelar</button>
+        </div>
+        <p class="field-help" id="regionPlanStatus" role="status" hidden></p>
+        <p class="field-help">Selecciona uno o varios motores. Al terminar, pulsa «Comparar con Sol» para evaluar los SVG. La comparación envía la referencia y los candidatos a OpenAI.</p>
+        <label class="field-help"><input id="directedCloud" type="checkbox" checked> Mostrar Sol y Astra por CLI</label>
+        <details class="manual-controls">
+          <summary>Opciones avanzadas y motores manuales</summary>
+        <div class="engine-settings">
+          <label class="field-label" for="engineSelect">Motor de vectorización</label>
+          <select id="engineSelect" class="select-control">
+            <option value="auto" selected>Automático · fidelidad local</option>
+            <option value="curve-inks">Potrace · contornos por tinta</option>
+            <option value="flat-inks">Trazado local por tintas</option>
+            <option value="vtracer">VTracer · alta fidelidad local</option>
+            <option value="color-mask">Extracción por color · PNG local</option>
+            <option value="baidu-direct">Baidu solo · pasada única</option>
+            <option value="baidu">Baidu solo · separación por franjas</option>
+            <option value="baidu-qwen">Baidu por partes · análisis con Qwen4</option>
+            <option value="baidu-ernie" id="ernieEngine" disabled>Baidu por partes · ERNIE AWQ 4 bits (experimental)</option>
+            <option value="qwen">Qwen4 · local con llama.cpp</option>
+            <option value="codex" id="codexEngine" disabled>Codex CLI · cuenta conectada</option>
+            <option value="openai" id="openaiEngine" disabled>ChatGPT API · configurar clave</option>
+            <option value="imagegen" id="imagegenEngine" disabled>ImageGen · PNG transparente (requiere clave)</option>
+          </select>
+          <p class="field-help" id="engineHelp">En modo local la imagen no sale de esta PC. Codex o la API envían la imagen a OpenAI solo si eliges uno de esos motores.</p>
+          <section id="recommendationPanel" class="recommendation-card" aria-labelledby="recommendationHeading" hidden>
+            <p id="recommendationHeading" class="field-label">Motor recomendado</p>
+            <strong id="recommendationName" class="recommendation-name" aria-live="polite"></strong>
+            <p id="recommendationSelection" class="recommendation-selection"></p>
+            <p id="recommendationText" class="field-help"></p>
+            <button class="secondary-button" id="applyRecommendation" type="button">Seleccionar motor recomendado</button>
+            <button class="secondary-button" id="rejectRecommendation" type="button">Descartar</button>
+          </section>
+        </div>
+
+        <div class="engine-settings" id="engineModelSettings" hidden>
+          <label class="field-label" for="modelSelect">Modelo de OpenAI</label>
+          <select id="modelSelect" class="select-control" aria-describedby="modelHelp"></select>
+          <p class="field-help" id="modelHelp">La lista se obtiene del catálogo habilitado en Codex CLI.</p>
+        </div>
+
+        <div class="settings">
+          <div id="maskSettings" hidden>
+            <label class="field-label" for="maskColor">Color que quieres conservar</label>
+            <input id="maskColor" type="color" value="#ffffff">
+            <p class="field-help">El resto se vuelve transparente. Para un símbolo blanco sobre naranja, conserva el blanco.</p>
+          </div>
+          <label class="field-label" for="backgroundSelect">Contraste para analizar la imagen</label>
+          <select id="backgroundSelect" class="select-control">
+            <option value="auto">Automático</option>
+            <option value="dark">Fondo oscuro</option>
+            <option value="light">Fondo claro</option>
+          </select>
+          <p class="field-help">En imágenes transparentes ayuda a conservar letras y formas claras.</p>
+
+        </div>
+
+        <div class="actions">
+          <button class="secondary-button" id="generateButton" type="button" disabled>
+            <span class="button-glyph" aria-hidden="true">✳</span><span id="generateLabel">Generar SVG</span>
+          </button>
+          <button class="secondary-button" id="compareButton" type="button" disabled>Generar y comparar</button>
+          <button class="secondary-button" id="recommendButton" type="button" disabled>Recomendar con Sol</button>
+        </div>
+        <label class="field-label" for="recommendationAnalyst">Analista para recomendar motor</label>
+        <select class="select-control" id="recommendationAnalyst" aria-describedby="analystHelp">
+          <option value="recommend-sol" id="solAnalyst" selected>GPT‑6.2 Sol · vía Codex</option>
+          <option value="recommend">Qwen4 · local</option>
+        </select>
+        <label class="field-help"><input id="allowOriginal" type="checkbox"> Considerar el archivo original si no necesito un SVG</label>
+        <p id="analystHelp" class="field-help">Al recomendar con Sol, la imagen se envía a OpenAI a través de tu sesión de Codex.</p>
+        <label class="field-help"><input id="compareCloud" type="checkbox"> Permitir enviar la referencia a OpenAI si los motores locales no alcanzan el umbral</label>
+        <p id="imagegenAvailability" class="field-help">ImageGen es el último intento y entrega PNG transparente.</p>
+        <details class="imagegen-options" id="imagegenOptions">
+          <summary>Instrucciones adicionales para ImageGen</summary>
+          <label class="field-label" for="imagegenInstructions">Cambios que quieres pedir</label>
+          <textarea class="select-control" id="imagegenInstructions" rows="3" maxlength="2000" aria-describedby="imagegenInstructionsHelp" placeholder="Ejemplo: cambia el naranja por azul marino y deja el exterior transparente."></textarea>
+          <p class="field-help" id="imagegenInstructionsHelp">Opcional. Se envían cuando eliges ImageGen o cuando le toca el turno en la comparación. El exterior del PNG siempre es transparente.</p>
+        </details>
+        </details>
+        <p class="small-note">Las letras se convierten en contornos vectoriales; no quedan como texto tipográfico editable.</p>
+      </section>
+
+      <section class="output-panel" aria-labelledby="outputHeading">
+        <div class="section-heading output-heading">
+          <div><p class="section-index">Resultado</p><h2 id="outputHeading">Vista del resultado</h2></div>
+          <span class="output-badge" id="outputBadge"><i></i><span>Esperando imagen</span></span>
+        </div>
+
+        <div class="error-box" id="errorBox" role="alert" hidden></div>
+        <div class="progress-block" id="progressBlock" hidden>
+          <div class="progress-topline"><span id="progressStage">Preparando</span><span class="progress-numbers"><b id="progressPercent">0%</b><small id="elapsedTime">0:00</small></span></div>
+          <div class="progress-track" role="progressbar" aria-label="Avance de generación SVG" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="progressTrack"><span id="progressFill"></span></div>
+          <p class="progress-caption" id="progressCaption">El modelo está trabajando localmente.</p>
+        </div>
+
+        <button class="primary-button" id="reviewLatestRegions" type="button" hidden>Corregir regiones de la última versión</button>
+        <button class="primary-button" id="judgeBatch" type="button" hidden>Comparar con Sol</button>
+        <div class="preview-background">
+          <label class="field-label" for="previewBackground">Fondo de vista previa</label>
+          <select class="select-control" id="previewBackground" aria-describedby="previewBackgroundHelp">
+            <option value="grid">Cuadrícula</option>
+            <option value="white">Blanco</option>
+            <option value="gray">Gris</option>
+            <option value="black">Negro</option>
+            <option value="original" id="originalBackground" disabled>Fondo detectado</option>
+          </select>
+          <p class="field-help" id="previewBackgroundHelp">El SVG se descarga siempre con fondo transparente.</p>
+        </div>
+        <div class="compare-layout" id="compareLayout">
+        <figure id="compareReference" class="compare-reference" hidden>
+          <figcaption>Referencia original</figcaption>
+          <div class="vector-stage checkerboard"><img id="compareReferenceImage" alt="Imagen original"></div>
+        </figure>
+        <div class="compare-output">
+        <p id="compareCandidateLabel" class="compare-label" hidden>SVG generado</p>
+        <div class="vector-stage checkerboard" id="vectorStage">
+          <div class="empty-state" id="emptyState">
+            <svg class="empty-art" viewBox="0 0 300 190" fill="none" aria-hidden="true">
+              <path d="M42 31h216v128H42z" stroke="#9eafb3" stroke-width="1.5"/>
+              <path d="M63 132 111 81l32 32 27-29 67 49" stroke="#416571" stroke-width="2"/>
+              <path d="m108 79 4-7m30 41 8-3m20-26 7-7m-51 4 5 8m33 0 7 5" stroke="#007C78" stroke-width="2.2" stroke-linecap="round"/>
+              <circle cx="112" cy="72" r="4" fill="#e8eef0" stroke="#007C78" stroke-width="2"/>
+              <circle cx="143" cy="113" r="4" fill="#e8eef0" stroke="#007C78" stroke-width="2"/>
+              <circle cx="178" cy="84" r="4" fill="#e8eef0" stroke="#007C78" stroke-width="2"/>
+              <path d="M150 20v11m-5-5h10M27 95h11m-5-5v10m234-18h11m-5-5v10" stroke="#c56b43" stroke-width="1.7" stroke-linecap="round"/>
+            </svg>
+            <strong>Tu vector aparecerá aquí</strong>
+          </div>
+          <img id="resultPreview" alt="Vista previa del SVG generado" hidden>
+        </div>
+        </div>
+        </div>
+        <div id="batchGallery" aria-label="Vistas previas por motor"></div>
+        <section id="compareReport" hidden aria-label="Comparación de motores">
+          <p class="field-help" id="compareSummary" aria-live="polite"></p>
+          <ol id="compareAttempts"></ol>
+        </section>
+
+        <div class="result-footer" id="resultFooter" hidden>
+          <div class="result-details"><strong id="resultName">logo.svg</strong><span id="resultStats">12 formas · fondo transparente</span></div>
+          <div class="result-actions">
+            <a class="download-button" id="downloadButton" href="#" download>Descargar SVG <span aria-hidden="true">↓</span></a>
+            <a class="secondary-button" id="downloadPng4k" hidden download>PNG de 3840 px</a>
+            <a class="secondary-button" id="maskVectorDownload" hidden download>Descargar SVG trazado</a>
+            <button class="secondary-button" id="rejectResult" type="button" hidden>Descartar resultado y probar otro motor</button>
+          </div>
+        </div>
+        <details id="layerAnalysis" hidden>
+          <summary>Elementos detectados</summary>
+          <ul id="layerAnalysisList"></ul>
+        </details>
+        <div class="output-hint" id="outputHint"><span class="hint-mark">⌁</span><span>Los detalles finos pueden necesitar un pequeño ajuste en Affinity.</span></div>
+      </section>
+    </div>
+
+    <footer class="app-footer"><span><i></i> Modelo disponible sin conexión</span><span>Entrada global hasta 2048 × 2048</span></footer>
+  </main>
+  <dialog id="regionEditor" aria-labelledby="regionTitle">
+    <h2 id="regionTitle">Revisar regiones de Qwen4</h2>
+    <p id="regionCount" aria-live="polite"></p>
+    <div class="region-tools">
+      <label>Herramienta
+        <select id="regionTool">
+          <option value="edit">Editar puntos y mover</option>
+          <option value="pan">Desplazar lienzo</option>
+          <option value="rectangle">Rectángulo</option>
+          <option value="ellipse">Elipse</option>
+          <option value="polygon">Polígono</option>
+          <option value="cut">Corte recto</option>
+        </select>
+      </label>
+      <button type="button" id="regionComplete">Cerrar polígono</button>
+      <button type="button" id="regionUndo">Deshacer</button>
+      <button type="button" id="regionRedo">Rehacer</button>
+      <button type="button" id="regionToPolygon">Convertir en polígono</button>
+      <button type="button" id="regionDelete">Eliminar región</button>
+      <label>Zoom <input id="regionZoom" type="range" min="100" max="600" value="100"></label>
+    </div>
+    <div class="region-tools" id="regionAddTools" role="group" aria-label="Añadir región">
+      <strong>Añadir región</strong>
+      <button type="button" data-region-shape="rectangle" aria-pressed="false">Rectángulo</button>
+      <button type="button" data-region-shape="ellipse" aria-pressed="false">Elipse</button>
+      <button type="button" data-region-shape="polygon" aria-pressed="false">Polígono</button>
+    </div>
+    <p id="regionHelp" aria-live="polite"></p>
+    <div class="region-scroll">
+      <div id="regionCanvas">
+        <img id="regionReference" alt="Imagen original">
+        <svg id="regionOverlay" viewBox="0 0 1000 1000" preserveAspectRatio="none" aria-label="Regiones superpuestas a la imagen"></svg>
+      </div>
+    </div>
+    <div id="regionList" class="region-tools"></div>
+    <label id="regionPointTools" hidden>Vértice <select id="regionPoint"></select>
+      X % <input id="regionPointX" type="number" min="0" max="100" step="0.1">
+      Y % <input id="regionPointY" type="number" min="0" max="100" step="0.1">
+      <button type="button" id="regionAddPoint">Añadir vértice</button>
+      <button type="button" id="regionRemovePoint">Quitar vértice</button>
+    </label>
+    <div id="regionMarginTools" class="region-tools" hidden>
+      <label>Margen <input id="regionMargin" type="range" min="0" max="40" value="8" step="1" aria-describedby="regionMarginValue"> <output id="regionMarginValue">0.8%</output></label>
+      <button type="button" id="regionSnapInk">Ceñir a la tinta</button>
+      <span class="field-help">El margen es el aire blanco alrededor del recorte que verá el modelo. Las flechas mueven el vértice; Mayús acelera; Supr lo quita.</span>
+    </div>
+    <p id="regionWarning" role="status"></p>
+    <div class="region-tools region-editor-footer">
+      <button class="primary-button" type="button" id="regionApply">Guardar regiones</button>
+      <button class="secondary-button" type="button" id="regionSaveOnly" hidden>Guardar regiones</button>
+      <button class="secondary-button" type="button" id="regionSkip">Omitir Baidu por partes</button>
+    </div>
+  </dialog>
+  <dialog id="regionReview" aria-labelledby="regionReviewTitle">
+    <h2 id="regionReviewTitle">¿Qué regiones quieres corregir?</h2>
+    <p>Marca las regiones que salieron mal. Las demás se conservan en el SVG ensamblado.</p>
+    <p id="regionReviewStatus" aria-live="polite"></p>
+    <div id="regionReviewCards"></div>
+    <p class="field-help">Las guías del editor solo delimitan el recorte. Aquí se comparan los píxeles de referencia con lo que dibujó Baidu.</p>
+    <div class="region-tools">
+      <label for="pendingRegionEngine">Motor para las regiones pendientes</label>
+      <select id="pendingRegionEngine">
+        <option value="baidu">Baidu local</option>
+        <option value="potrace">Potrace local · contornos de letras</option>
+      </select>
+      <button class="primary-button" type="button" id="retryPendingRegions">Regenerar pendientes</button>
+      <button class="secondary-button" type="button" id="editPendingRegions">Editar máscaras seleccionadas</button>
+      <form method="dialog"><button class="secondary-button">Volver al logo completo</button></form>
+    </div>
+  </dialog>
+  <dialog id="attemptReview" aria-labelledby="attemptReviewTitle">
+    <h2 id="attemptReviewTitle"></h2>
+    <p id="attemptReviewScore"></p>
+    <p id="attemptReviewDetail"></p>
+    <form method="dialog">
+      <button class="primary-button" autofocus>Cerrar y ver comparación</button>
+    </form>
+  </dialog>
+  <script src="/static/regions.js?v=11" defer></script>
+  <script src="/static/app.js?v=directed-flow-36" defer></script>
+</body>
+</html>
+

@@ -1,0 +1,1443 @@
+const byId = (id) => document.getElementById(id);
+const fileInput = byId('fileInput');
+const dropzone = byId('dropzone');
+const pasteButton = byId('pasteButton');
+const selectedFilePanel = byId('selectedFile');
+const generateButton = byId('generateButton');
+const cancelButton = byId('cancelButton');
+const progressBlock = byId('progressBlock');
+const outputBadge = byId('outputBadge');
+const emptyState = byId('emptyState');
+const resultPreview = byId('resultPreview');
+const resultFooter = byId('resultFooter');
+const errorBox = byId('errorBox');
+const engineSelect = byId('engineSelect');
+const compareButton = byId('compareButton');
+const recommendButton = byId('recommendButton');
+let recommendation = null;
+let shownEngine = null;
+let finishedDirected = null;
+let savedRegionPlan = null;
+let feedbackKey = null;
+let rejectedEngines = new Set();
+let comparison = null;
+let engineAvailability = {};
+const SIMILARITY_TARGET = 94;
+const modelSelect = byId('modelSelect');
+
+let file = null;
+let previewUrl = null;
+let activeJobId = null;
+let isBusy = false;
+
+function setSystemStatus(message, state = 'checking') {
+  const dot = document.querySelector('#systemStatus .status-dot');
+  dot.className = `status-dot is-${state}`;
+  byId('systemStatusText').textContent = message;
+}
+
+function setOutputBadge(message, state = '') {
+  outputBadge.className = `output-badge${state ? ` is-${state}` : ''}`;
+  outputBadge.querySelector('span').textContent = message;
+}
+
+function updateEngineDisclosure() {
+  const engine = engineSelect.value;
+  byId('generateLabel').textContent = ['imagegen', 'color-mask'].includes(engine) ? 'Generar PNG' : 'Generar SVG';
+  byId('maskSettings').hidden = engine !== 'color-mask';
+  if (engine === 'color-mask') {
+    byId('engineEyebrow').textContent = 'Extracción local por color';
+    byId('introText').textContent = 'Aísla el color del símbolo para conservar sus formas originales.';
+    byId('privacyTitle').textContent = 'Sin envío a la nube';
+    byId('privacyDetail').textContent = 'Procesamiento local';
+    byId('engineHelp').textContent = 'Conserva el color elegido en un PNG transparente.';
+    return;
+  }
+  if (engine === 'imagegen') {
+    byId('imagegenOptions').open = true;
+    byId('engineEyebrow').textContent = 'OpenAI · ImageGen';
+    byId('introText').textContent = 'Recrea o ajusta la imagen y descarga un PNG transparente.';
+    byId('privacyTitle').textContent = 'La imagen se envía a OpenAI';
+    byId('privacyDetail').textContent = 'ImageGen · PNG transparente';
+    byId('engineHelp').textContent = 'Usa las instrucciones adicionales para pedir cambios en la imagen.';
+    return;
+  }
+  if (engine === 'baidu-ernie') {
+    byId('engineEyebrow').textContent = 'Baidu + ERNIE';
+    byId('introText').textContent = 'Reconstruye el logo por partes con modelos locales.';
+    byId('privacyTitle').textContent = 'Sin envío a la nube';
+    byId('privacyDetail').textContent = 'Procesamiento local';
+    byId('engineHelp').textContent = 'ERNIE analiza la imagen y Unlimited-SVG dibuja las regiones.';
+    return;
+  }
+  if (engine === 'baidu-qwen') {
+    byId('engineEyebrow').textContent = 'Baidu + Qwen4';
+    byId('introText').textContent = 'Reconstruye el logo por partes con modelos locales.';
+    byId('privacyTitle').textContent = 'Sin envío a la nube';
+    byId('privacyDetail').textContent = 'Procesamiento local';
+    byId('engineHelp').textContent = 'Qwen4 selecciona las partes y Baidu dibuja cada una. Puede tardar varios minutos.';
+    return;
+  }
+  if (['vtracer', 'flat-inks', 'curve-inks', 'baidu', 'baidu-direct'].includes(engine)) {
+    const label = { vtracer: 'VTracer', 'flat-inks': 'Trazado por tintas', 'curve-inks': 'Potrace' }[engine] || 'Baidu Unlimited-SVG';
+    byId('engineEyebrow').textContent = label;
+    byId('introText').textContent = 'Convierte un logo o gráfico a SVG en este equipo.';
+    byId('privacyTitle').textContent = 'Sin envío a la nube';
+    byId('privacyDetail').textContent = 'Procesamiento local';
+    byId('engineHelp').textContent = ['flat-inks', 'curve-inks'].includes(engine)
+      ? 'Traza cada tinta por separado y conserva sus contornos.'
+      : engine === 'vtracer'
+      ? 'Traza colores, curvas y detalles finos de la imagen.'
+      : engine === 'baidu-direct'
+        ? 'Procesa la imagen completa en una sola pasada con Unlimited-SVG.'
+        : 'Analiza el diseño y procesa el lema por separado cuando detecta dos franjas claras.';
+    return;
+  }
+  if (engine === 'qwen') {
+    byId('engineEyebrow').textContent = 'Qwen4 · llama.cpp';
+    byId('introText').textContent = 'Reconstruye un logo o gráfico con Qwen4 en este equipo.';
+    byId('privacyTitle').textContent = 'Sin envío a la nube';
+    byId('privacyDetail').textContent = 'Procesamiento local';
+    byId('engineHelp').textContent = 'Qwen4 se carga al generar. Si cancelas, la GPU se libera cuando termina la llamada local.';
+    return;
+  }
+  const model = modelSelect.selectedOptions[0]?.textContent || modelSelect.value;
+  const local = engine === 'auto';
+  byId('engineEyebrow').textContent = local ? 'SVG LAB' : `OpenAI · ${model}`;
+  byId('introText').textContent = local
+    ? 'Vectoriza una captura, ilustración, diagrama o logo. El modo local conserva la imagen en esta PC.'
+    : 'Sube una imagen y obtén un SVG estructurado con el modelo de OpenAI seleccionado.';
+  byId('privacyTitle').textContent = local ? 'Sin envío a la nube' : 'La imagen se envía a OpenAI';
+  byId('privacyDetail').textContent = local ? 'Procesamiento local por etapas' : engine === 'codex' ? 'Codex CLI · cuenta ChatGPT' : 'ChatGPT API';
+  byId('engineHelp').textContent = local
+    ? 'Prueba primero el trazado local y verifica la similitud. Usa Baidu cuando haga falta.'
+    : `La imagen se envía a OpenAI para procesarla con ${model}.`;
+}
+
+function formatBytes(bytes) {
+  if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function formatTime(seconds) {
+  const min = Math.floor(seconds / 60);
+  const sec = seconds % 60;
+  return `${min}:${String(sec).padStart(2, '0')}`;
+}
+
+function setBusy(value) {
+  isBusy = value;
+  generateButton.disabled = value || !file;
+  compareButton.disabled = value || !file;
+  byId('directButton').disabled = value || !file;
+  byId('previewRegionsButton').disabled = value || !file;
+  byId('directedCloud').disabled = value;
+  byId('initialEngine').disabled = value;
+  recommendButton.disabled = value || !file;
+  byId('recommendationAnalyst').disabled = value;
+  byId('allowOriginal').disabled = value;
+  byId('applyRecommendation').disabled = value || recommendation?.accepted === true;
+  byId('rejectRecommendation').disabled = value;
+  byId('rejectResult').disabled = value;
+  byId('compareCloud').disabled = value;
+  byId('imagegenInstructions').disabled = value;
+  byId('maskColor').disabled = value;
+  fileInput.disabled = value;
+  pasteButton.disabled = value;
+  byId('backgroundSelect').disabled = value;
+  engineSelect.disabled = value;
+  modelSelect.disabled = value;
+  cancelButton.hidden = !value;
+  cancelButton.disabled = false;
+  cancelButton.textContent = 'Cancelar';
+  dropzone.setAttribute('aria-disabled', String(value));
+}
+
+function clearResult() {
+  finishedDirected = null;
+  byId('judgeBatch').hidden = true;
+  byId('reviewLatestRegions').hidden = true;
+  byId('batchGallery').replaceChildren();
+  byId('rejectResult').textContent = 'Descartar resultado y probar otro motor';
+  shownEngine = null;
+  byId('rejectResult').hidden = true;
+  comparison = null;
+  byId('compareReference').hidden = true;
+  byId('compareReferenceImage').removeAttribute('src');
+  byId('compareCandidateLabel').hidden = true;
+  byId('compareLayout').classList.remove('is-comparing');
+  byId('compareReport').hidden = true;
+  byId('compareAttempts').replaceChildren();
+  byId('layerAnalysis').hidden = true;
+  byId('layerAnalysisList').replaceChildren();
+  byId('originalBackground').disabled = true;
+  if (byId('previewBackground').value === 'original') byId('previewBackground').value = 'grid';
+  byId('previewBackground').dispatchEvent(new Event('change'));
+  resultPreview.hidden = true;
+  resultPreview.removeAttribute('src');
+  emptyState.hidden = false;
+  resultFooter.hidden = true;
+  errorBox.hidden = true;
+  progressBlock.hidden = true;
+  setOutputBadge('Esperando imagen');
+  byId('progressFill').style.width = '0%';
+  byId('progressTrack').setAttribute('aria-valuenow', '0');
+  activeJobId = null;
+}
+
+function clearFile() {
+  if (isBusy) return;
+  file = null;
+  feedbackKey = null;
+  rejectedEngines = new Set();
+  fileInput.value = '';
+  if (previewUrl) URL.revokeObjectURL(previewUrl);
+  previewUrl = null;
+  selectedFilePanel.hidden = true;
+  dropzone.hidden = false;
+  generateButton.disabled = true;
+  compareButton.disabled = true;
+  byId('directButton').disabled = true;
+  byId('previewRegionsButton').disabled = true;
+  byId('regionPlanStatus').hidden = true;
+  savedRegionPlan = null;
+  recommendButton.disabled = true;
+  recommendation = null;
+  byId('recommendationPanel').hidden = true;
+  clearResult();
+}
+
+async function chooseFile(nextFile) {
+  if (isBusy || !nextFile) return;
+  if (!nextFile.type.startsWith('image/')) {
+    showError('Ese archivo no parece ser una imagen. Elige PNG, JPG, WEBP, BMP o TIFF.');
+    return;
+  }
+  if (nextFile.size > 25 * 1024 * 1024) {
+    showError('La imagen supera el límite de 25 MB.');
+    return;
+  }
+  clearResult();
+  file = nextFile;
+  savedRegionPlan = null;
+  byId("regionPlanStatus").hidden = true;
+  feedbackKey = null;
+  rejectedEngines = new Set();
+  recommendation = null;
+  byId('recommendationPanel').hidden = true;
+  if (previewUrl) URL.revokeObjectURL(previewUrl);
+  previewUrl = URL.createObjectURL(file);
+  byId('sourceThumb').src = previewUrl;
+  byId('sourceName').textContent = file.name;
+  const meta = await new Promise((resolve) => {
+    const image = new Image();
+    image.onload = () => resolve(`${file.type.split('/')[1]?.toUpperCase() || 'IMAGEN'} · ${image.naturalWidth} × ${image.naturalHeight} px · ${formatBytes(file.size)}`);
+    image.onerror = () => resolve(`${formatBytes(file.size)} · formato por verificar`);
+    image.src = previewUrl;
+  });
+  byId('sourceMeta').textContent = meta;
+  if (globalThis.crypto?.subtle) {
+    try {
+      const digest = await crypto.subtle.digest('SHA-256', await nextFile.arrayBuffer());
+      if (file !== nextFile) return;
+      feedbackKey = 'svg-lab-rejected-' + Array.from(new Uint8Array(digest), (value) => value.toString(16).padStart(2, '0')).join('');
+      rejectedEngines = new Set(JSON.parse(localStorage.getItem(feedbackKey) || '[]'));
+    } catch (_) {
+      // Storage is optional; feedback still applies to the current image.
+    }
+  }
+  if (file !== nextFile) return;
+  dropzone.hidden = true;
+  selectedFilePanel.hidden = false;
+  generateButton.disabled = false;
+  compareButton.disabled = false;
+  byId('directButton').disabled = false;
+  byId('previewRegionsButton').disabled = false;
+  recommendButton.disabled = false;
+}
+
+function clipboardImage(items) {
+  const supported = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/bmp', 'image/tiff']);
+  for (const item of Array.from(items || [])) {
+    if (item.kind !== 'file' || !supported.has(item.type)) continue;
+    const blob = item.getAsFile?.();
+    if (blob) return blob;
+  }
+  return null;
+}
+
+function asClipboardFile(blob) {
+  const extension = ({ 'image/jpeg': 'jpg', 'image/webp': 'webp', 'image/bmp': 'bmp', 'image/tiff': 'tiff' })[blob.type] || 'png';
+  return new File([blob], `imagen-portapapeles.${extension}`, { type: blob.type || 'image/png' });
+}
+
+async function pasteFromClipboard() {
+  if (isBusy) return;
+  if (!navigator.clipboard?.read) {
+    showError('Tu navegador no permite leer el portapapeles desde el botón. Usa Ctrl + V con la página activa.');
+    return;
+  }
+  pasteButton.disabled = true;
+  try {
+    const items = await navigator.clipboard.read();
+    for (const item of items) {
+      const type = item.types.find((entry) => ['image/png', 'image/jpeg', 'image/webp', 'image/bmp', 'image/tiff'].includes(entry));
+      if (type) {
+        const blob = await item.getType(type);
+        await chooseFile(asClipboardFile(blob));
+        return;
+      }
+    }
+    showError('No hay una imagen en el portapapeles. Copia la imagen y vuelve a intentarlo.');
+  } catch (error) {
+    showError(error.name === 'NotAllowedError'
+      ? 'El navegador bloqueó el acceso al portapapeles. Permite el acceso o usa Ctrl + V con la página activa.'
+      : 'No se pudo leer el portapapeles. Copia la imagen y vuelve a intentarlo.');
+  } finally {
+    pasteButton.disabled = isBusy;
+  }
+}
+
+window.addEventListener('paste', (event) => {
+  if (isBusy) return;
+  const target = event.target;
+  if (target instanceof HTMLElement && target.closest('input:not([type="file"]), textarea, [contenteditable="true"]')) return;
+  const image = clipboardImage(event.clipboardData?.items);
+  if (!image) {
+    const hasOtherImage = Array.from(event.clipboardData?.items || []).some((item) => item.kind === 'file' && item.type?.startsWith('image/'));
+    if (hasOtherImage) {
+      event.preventDefault();
+      showError('Ese formato del portapapeles no es compatible. Usa PNG, JPG, WEBP, BMP o TIFF.');
+    }
+    return;
+  }
+  event.preventDefault();
+  chooseFile(asClipboardFile(image));
+});
+
+function showError(message) {
+  errorBox.textContent = message;
+  errorBox.hidden = false;
+}
+
+async function parseResponse(response) {
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(data.detail || `Error ${response.status}`);
+  return data;
+}
+
+async function startGeneration() {
+  if (!file || isBusy) return;
+  if (engineSelect.value === 'baidu-qwen') return startDirected(['baidu-qwen']);
+  if (engineSelect.value === 'auto' || (recommendation?.accepted && engineSelect.value === recommendation.engine)) {
+    return startComparison();
+  }
+  clearResult();
+  errorBox.hidden = true;
+  setBusy(true);
+  progressBlock.hidden = false;
+  setOutputBadge('Preparando', 'running');
+  byId('progressStage').textContent = 'Subiendo imagen';
+  byId('progressCaption').textContent = 'Preparando la generación local.';
+  try {
+    const form = new FormData();
+    form.append('file', file, file.name);
+    form.append('background', byId('backgroundSelect').value);
+    form.append('engine', byId('engineSelect').value);
+    form.append('exact_regions', byId('baiduExact').value);
+    if (engineSelect.value === 'imagegen') form.append('imagegen_instructions', byId('imagegenInstructions').value.trim());
+    if (engineSelect.value === 'color-mask') form.append('mask_color', byId('maskColor').value);
+    form.append('model', modelSelect.value);
+    const job = await parseResponse(await fetch('/api/jobs', { method: 'POST', body: form }));
+    activeJobId = job.id;
+    await pollJob(job.id);
+  } catch (error) {
+    setBusy(false);
+    setOutputBadge('Revisa la configuración', 'error');
+    showError(error.message || 'No se pudo iniciar la generación.');
+    setSystemStatus('Revisa la GPU local', 'error');
+  }
+}
+
+function showCandidate(result) {
+  shownEngine = result.requested_engine || null;
+  byId('rejectResult').hidden = !shownEngine;
+  const bitmap = result.format === 'png';
+  byId('layerAnalysis').hidden = true;
+  byId('layerAnalysisList').replaceChildren();
+  if (byId('previewBackground').value === 'original' && !result.detected_background) {
+    byId('previewBackground').value = 'grid';
+  }
+  const analysis = result.layer_analysis;
+  if (analysis) {
+    const kindNames = { text: 'Texto', symbol: 'Símbolo', image: 'Imagen' };
+    const rows = [];
+    const background = [analysis.background.description, analysis.background.color].filter(Boolean);
+    if (background.length) rows.push(['Fondo', ...background].join(' · '));
+    for (const [index, part] of analysis.parts.entries()) {
+      const elements = part.elements.map((element) =>
+        [kindNames[element.kind], element.text || element.label, element.typography_group,
+          element.typography_style].filter(Boolean).join(' · '));
+      rows.push(`Parte ${index + 1} · ${elements.filter(Boolean).join(' / ') || 'Elemento gráfico'}`);
+    }
+    byId('layerAnalysisList').replaceChildren(...rows.map((row) => {
+      const item = document.createElement('li');
+      item.textContent = row;
+      return item;
+    }));
+    byId('layerAnalysis').hidden = false;
+  }
+  const detected = result.detected_background;
+  byId('originalBackground').disabled = !detected;
+  byId('vectorStage').dataset.detectedColor = detected || '';
+  const comparing = byId('compareLayout').classList.contains('is-comparing');
+  if (comparing) byId('compareReferenceImage').src = result.comparison_reference_url || previewUrl;
+  const candidateUrl = (comparing && result.comparison_candidate_url) || result.preview_png_url;
+  resultPreview.src = `${candidateUrl}?v=${Date.now()}`;
+  resultPreview.hidden = false;
+  emptyState.hidden = true;
+  resultFooter.hidden = false;
+  byId('resultName').textContent = result.filename;
+  const backgroundText = result.transparent ? 'fondo transparente' : 'fondo conservado';
+  byId('resultStats').textContent = `${bitmap ? 'Imagen raster' : `${result.shapes} formas`} · ${backgroundText} · lienzo ${result.viewBox} · ${result.engine || 'Unlimited-SVG'}`;
+  byId('downloadButton').href = result.download_url;
+  byId('downloadButton').download = result.filename;
+  byId('downloadButton').hidden = Boolean(result.vector_issues?.length);
+  const pngExport = byId('downloadPng4k');
+  const pngUrl = result.export_png_url || (typeof result.preview_url === 'string'
+    ? result.preview_url.replace(/\/preview\.svg$/, '/export-3840.png') : null);
+  const hasPngExport = !bitmap && !result.vector_issues?.length && pngUrl?.endsWith('/export-3840.png');
+  pngExport.hidden = !hasPngExport;
+  if (hasPngExport) pngExport.href = pngUrl;
+  else pngExport.removeAttribute('href');
+  const maskVectorDownload = byId('maskVectorDownload');
+  maskVectorDownload.hidden = !result.vector_download_url;
+  if (result.vector_download_url) maskVectorDownload.href = result.vector_download_url;
+  byId('downloadButton').textContent = bitmap ? 'Descargar PNG ↓' : 'Descargar SVG ↓';
+  resultPreview.alt = bitmap ? 'Vista previa del PNG transparente' : 'Vista previa del SVG generado';
+  const ready = bitmap ? 'PNG listo' : 'SVG listo';
+  const belowTarget = Number.isFinite(result.similarity) && result.similarity < SIMILARITY_TARGET;
+  setOutputBadge(belowTarget ? 'Requiere revisión' : ready, belowTarget ? 'error' : 'ready');
+  byId('progressCaption').textContent = belowTarget
+    ? `Similitud de ${result.similarity}/100. Revisa el resultado frente a la referencia antes de usarlo.`
+    : 'Resultado disponible para descargar.';
+  setSystemStatus(`${ready} · ${result.engine || 'motor local'}`, 'ready');
+
+  byId('previewBackground').dispatchEvent(new Event('change'));
+}
+
+const DIRECTED_ROUTES = [
+  ['baidu-direct', 'Baidu · imagen completa'],
+  ['baidu-qwen', 'Baidu por partes · segmentación local con Qwen4'],
+  ['curve-inks', 'Potrace local'],
+  ['vtracer', 'VTracer local'],
+  ['qwen', 'Qwen4 local (evaluación)'],
+  ['omnisvg', 'OmniSVG 1.1 4B local'],
+  ['codex', 'Sol por Codex CLI'],
+  ['codex-astra', 'Astra por Codex CLI'],
+];
+
+function currentRegionPlan() {
+  return savedRegionPlan?.file === file && savedRegionPlan.exact === byId('baiduExact').value
+    ? savedRegionPlan.regions : null;
+}
+
+function storeRegionPlan(regions) {
+  savedRegionPlan = {file, exact: byId('baiduExact').value, regions};
+  const choices = byId('engineChoices');
+  const direct = choices.querySelector('input[value="baidu-direct"]');
+  if (!direct.dataset.explicit) direct.checked = false;
+  choices.querySelector('input[value="baidu-qwen"]').checked = true;
+  updateAllEngines();
+}
+
+function finishRegionPreview(message) {
+  comparison = null;
+  activeJobId = null;
+  setBusy(false);
+  byId('regionPlanStatus').textContent = message;
+  byId('regionPlanStatus').hidden = false;
+  byId('progressStage').textContent = message;
+  byId('progressTrack').classList.remove('is-indeterminate');
+  byId('progressCaption').textContent = 'Puedes continuar desde los controles de generación.';
+  setOutputBadge('Vista de regiones', 'ready');
+}
+
+function previewRegions() {
+  if (isBusy || !file) return;
+  comparison = { directed: true, previewRegionsOnly: true };
+  setBusy(true);
+  const cached = currentRegionPlan();
+  if (cached) return handleDirected({segmentation: cached});
+  progressBlock.hidden = false;
+  byId('progressStage').textContent = 'Qwen4 está proponiendo regiones';
+  setOutputBadge('Analizando regiones', 'running');
+  void submitDirected('plan-baidu');
+}
+
+async function startDirected(selectedEngines) {
+  if (!file || isBusy) return;
+  const queue = selectedEngines || Array.from(byId('engineChoices').querySelectorAll('input:checked'), input => input.value);
+  if (!queue.length) return showError('Selecciona al menos un motor.');
+  clearResult();
+  setBusy(true);
+  comparison = {
+    queue, candidates: [], cards: new Map(queue.map(id => [id, createBatchCard(id)])),
+    directed: true, phase: 'generate', stopped: false, best: null, bestReviewed: null, reviews: [],
+    attemptCount: 0, engines: DIRECTED_ROUTES,
+    allowCloud: byId('directedCloud').checked,
+  };
+  byId('compareReferenceImage').src = previewUrl;
+  byId('compareReference').hidden = false;
+  byId('compareCandidateLabel').hidden = false;
+  byId('compareLayout').classList.add('is-comparing');
+  byId('compareReport').hidden = false;
+  progressBlock.hidden = false;
+  directedNext(queue.shift());
+}
+
+async function submitDirected(engine, fields = {}) {
+  const run = comparison;
+  if (!run?.directed || run.stopped) return;
+  const form = new FormData();
+  form.append('file', file, file.name);
+  form.append('engine', engine);
+  form.append('exact_regions', byId('baiduExact').value);
+  form.append('background', byId('backgroundSelect').value);
+  form.append('compare', 'true');
+  Object.entries(fields).forEach(([key, value]) => form.append(key, value));
+  try {
+    const job = await parseResponse(await fetch('/api/jobs', { method: 'POST', body: form }));
+    if (comparison !== run || run.stopped) {
+      await fetch(`/api/jobs/${job.id}/cancel`, { method: 'POST' });
+      if (comparison === run) finishDirected('Flujo detenido.');
+      return;
+    }
+    activeJobId = job.id;
+    await pollJob(job.id);
+  } catch (error) {
+    if (comparison === run) handleDirected({ error: error.message });
+  }
+}
+
+function directedOptions(run) {
+  return run.engines.filter(([id]) => run.allowCloud || !id.startsWith('codex'));
+}
+
+async function explainComparison(result, target) {
+  if (!result.comparison_reference_url || !result.comparison_candidate_url) return;
+  const loadPixels = async url => {
+    const image = new Image();
+    image.src = url;
+    await image.decode();
+    const canvas = document.createElement('canvas');
+    canvas.width = image.naturalWidth;
+    canvas.height = image.naturalHeight;
+    const ctx = canvas.getContext('2d');
+    ctx.drawImage(image, 0, 0);
+    return ctx.getImageData(0, 0, canvas.width, canvas.height);
+  };
+  try {
+    const [a, b] = await Promise.all([result.comparison_reference_url, result.comparison_candidate_url].map(loadPixels));
+    if (a.width !== b.width || a.height !== b.height) return;
+    const zones = [0, 0, 0];
+    for (let i = 0; i < a.data.length; i += 4) {
+      const x = (i / 4) % a.width;
+      zones[Math.floor(3 * x / a.width)] += Math.max(...[0, 1, 2].map(c => Math.abs(a.data[i+c] - b.data[i+c])));
+    }
+    const sum = zones.reduce((x, y) => x+y, 0);
+    const names = ['izquierdo', 'central', 'derecho'];
+    const largest = Math.max(...zones);
+    target.textContent = sum
+      ? `El tercio ${names[zones.indexOf(largest)]} concentra el ${Math.round(100 * largest / sum)} % de la diferencia RGB entre las vistas alineadas. La puntuación mide variaciones de color píxel a píxel en el primer plano; también responde a pequeños desplazamientos de bordes.`
+      : 'Los dos renders de comparación coinciden píxel por píxel.';
+  } catch {
+    target.textContent = 'No se pudieron cargar las imágenes para localizar las diferencias.';
+  }
+}
+
+function directedNext(selected = "baidu-direct") {
+  const run = comparison;
+  if (!run?.directed || run.stopped) return;
+  byId('rejectResult').disabled = true;
+  const [engine, label] = directedOptions(run).find(([id]) => id === selected);
+  run.currentCard = run.cards.get(engine);
+  run.currentCard.score.textContent = 'Generando…';
+  run.attemptCount += 1;
+  run.phase = 'generate';
+  run.label = label;
+  if (engine === 'baidu-qwen') {
+    const regions = currentRegionPlan();
+    if (regions) return void submitDirected('baidu-qwen', { directed: 'true', approved_regions: JSON.stringify(regions) });
+    run.phase = 'segment';
+    run.currentCard.score.textContent = 'Qwen4 está delimitando regiones';
+    return void submitDirected('plan-baidu');
+  }
+  byId('compareSummary').textContent = `Intento ${run.attemptCount} · ${label}`;
+  setOutputBadge('Generando', 'running');
+  const cloudEngine = engine === 'codex' || engine === 'codex-astra';
+  void submitDirected(cloudEngine ? 'codex' : engine, cloudEngine ? {
+    model: engine === 'codex-astra' ? 'gpt-6.2-astra' : 'gpt-6.2-sol',
+    directed: 'true',
+    vector_feedback: run.feedback || '',
+    compare: 'true',
+  } : { directed: 'true' });
+}
+
+function finishDirected(message, approved = false) {
+  comparison.best = comparison.bestReviewed || comparison.best;
+  const hasResult = !!comparison.best;
+  finishedDirected = comparison;
+  finishComparison(message);
+  byId('rejectResult').hidden = true;
+  byId('judgeBatch').hidden = !finishedDirected.candidates.length;
+  const latestRegions = [...finishedDirected.candidates].reverse().find(candidate => candidate.result.regions?.length);
+  const reviewRegions = byId('reviewLatestRegions');
+  reviewRegions.hidden = !latestRegions;
+  const finished = finishedDirected;
+  reviewRegions.onclick = latestRegions ? () => openRegionReview(finished, latestRegions) : null;
+  byId('progressCaption').textContent = approved
+    ? 'SVG vectorial revisado frente a la referencia.'
+    : hasResult ? 'Puedes comparar y descargar el mejor SVG disponible.' : 'Aún no hay un SVG para descargar.';
+  if (hasResult) setOutputBadge(approved ? 'Revisado por Sol' : 'Requiere revisión', approved ? 'ready' : 'error');
+}
+
+function downloadSelectedSvg(result) {
+  if (result.download_url && result.format !== 'png' && !result.vector_issues?.length) {
+    byId('downloadButton').click();
+  }
+}
+
+function showAttemptReview(engine, score, detail) {
+  byId('attemptReviewTitle').textContent = engine;
+  byId('attemptReviewScore').textContent = score;
+  byId('attemptReviewDetail').textContent = detail;
+  const dialog = byId('attemptReview');
+  if (!dialog.open) dialog.showModal();
+}
+
+function createBatchCard(id, titleOverride) {
+  const card = document.createElement('article');
+  card.className = 'batch-card';
+  const title = document.createElement('h3');
+  title.textContent = titleOverride || DIRECTED_ROUTES.find(([engine]) => engine === id)[1];
+  const image = document.createElement('img');
+  image.alt = 'Vista previa de ' + title.textContent;
+  image.hidden = true;
+  const score = document.createElement('strong');
+  score.textContent = 'En espera';
+  const detail = document.createElement('p');
+  card.append(title, image, score, detail);
+  byId('batchGallery').append(card);
+  return { image, score, detail, card };
+}
+
+function finishGeneration(run) {
+  if (run.queue.length) return directedNext(run.queue.shift());
+  finishDirected('Generación terminada. Pulsa «Comparar con Sol» para evaluar los SVG.');
+}
+
+function reviewBatchNext(run) {
+  const candidate = run.reviewQueue.shift();
+  if (!candidate) {
+    const winner = run.bestReviewed;
+    const message = winner
+      ? 'Resultado elegido por Sol · ' + winner.label + '. ' + winner.verdict
+      : 'Sol no pudo elegir un SVG válido.';
+    finishDirected(message, Boolean(winner?.accepted));
+    if (winner) winner.card.score.append(run.reviewFailed ? ' · Mejor de los evaluados' : ' · Ganador');
+    if (winner) showAttemptReview(winner.label, (run.reviewFailed ? 'Mejor de los evaluados · ' : 'Ganador · ') + winner.quality + '/100', winner.verdict);
+    return;
+  }
+  run.pending = candidate;
+  run.label = candidate.label;
+  run.phase = 'review';
+  byId('compareSummary').textContent = 'Sol está evaluando ' + candidate.label;
+  void submitDirected('review-sol', {candidate_id: candidate.id, incumbent_id: run.bestReviewed?.id || ''});
+}
+
+byId('judgeBatch').onclick = () => {
+  if (!finishedDirected || isBusy) return;
+  comparison = finishedDirected;
+  finishedDirected = null;
+  comparison.bestReviewed = null;
+  comparison.reviewFailed = false;
+  comparison.reviewQueue = [...comparison.candidates];
+  for (const candidate of comparison.reviewQueue) candidate.card.score.textContent = 'Pendiente de evaluar';
+  comparison.stopped = false;
+  byId('judgeBatch').hidden = true;
+  setBusy(true);
+  reviewBatchNext(comparison);
+};
+
+function openRegionReview(run, candidate) {
+  const dialog = byId('regionReview');
+  const regions = candidate.result.regions;
+  const approved = candidate.approvedRegions;
+  const retry = byId('retryPendingRegions');
+  const update = () => {
+    byId('regionReviewStatus').textContent = (regions.length - approved.size) + ' para regenerar · ' + approved.size + ' para conservar';
+    retry.textContent = 'Regenerar selección (' + (regions.length - approved.size) + ')';
+    retry.disabled = approved.size === regions.length || isBusy;
+    byId('editPendingRegions').disabled = retry.disabled;
+  };
+  byId('regionReviewCards').replaceChildren(...regions.map(region => {
+    const card = document.createElement('article');
+    card.className = 'batch-card';
+    const heading = document.createElement('h3');
+    heading.textContent = 'Región ' + (region.index + 1) + (region.score != null ? ' · similitud ' + region.score + '/100' : '');
+    const pair = document.createElement('div');
+    pair.className = 'region-review-pair';
+    for (const [label, url] of [['Recorte original', region.reference_url], ...(region.failed ? [] : [['Resultado vectorial', region.preview_url]])]) {
+      const figure = document.createElement('figure');
+      const caption = document.createElement('figcaption');
+      caption.textContent = label;
+      const image = document.createElement('img');
+      image.src = url;
+      image.alt = label + ' de la región ' + (region.index + 1);
+      figure.append(caption, image);
+      pair.append(figure);
+    }
+    const label = document.createElement('label');
+    const checkbox = document.createElement('input');
+    checkbox.type = 'checkbox';
+    checkbox.checked = !approved.has(region.index);
+    checkbox.onchange = () => {
+      if (checkbox.checked) approved.delete(region.index);
+      else approved.add(region.index);
+      update();
+    };
+    label.append(checkbox, ' Regenerar esta región');
+    if (region.failed) {
+      approved.delete(region.index);
+      checkbox.checked = true;
+      checkbox.disabled = true;
+      const note = document.createElement('p');
+      note.className = 'region-review-failed';
+      note.textContent = 'Esta región falló en el último intento: no hay vector que conservar. Déjala pendiente y regénerala.';
+      card.append(note);
+    }
+    card.append(heading, pair, label);
+    return card;
+  }));
+  const shapeOnly = ({shape, points, id, margin}) => ({shape, points, ...(id ? {id} : {}), ...(margin != null ? {margin} : {})});
+  const regenerate = updated => {
+    if (isBusy || finishedDirected !== run || updated.length <= approved.size) return;
+    if (dialog.open) dialog.close();
+    comparison = run;
+    finishedDirected = null;
+    run.stopped = false;
+    run.phase = 'generate';
+    run.label = 'Baidu por partes · revisión ' + (++run.attemptCount);
+    run.currentCard = createBatchCard('baidu-qwen', run.label);
+    run.currentCard.score.textContent = 'Regenerando ' + (updated.length - approved.size) + ' regiones pendientes…';
+    setBusy(true);
+    byId('judgeBatch').hidden = true;
+    byId('reviewLatestRegions').hidden = true;
+    void submitDirected('baidu-qwen', {
+      directed: 'true',
+      approved_regions: JSON.stringify(updated),
+      region_source_id: candidate.id,
+      keep_region_indices: JSON.stringify([...approved]),
+      region_retry_engine: byId('pendingRegionEngine').value,
+    });
+  };
+  retry.onclick = () => regenerate(regions.map(shapeOnly));
+  byId('editPendingRegions').onclick = () => {
+    const kept = regions.filter(region => approved.has(region.index)).map(shapeOnly);
+    const pending = regions.filter(region => !approved.has(region.index)).map(shapeOnly);
+    dialog.close();
+    openRegionEditor({
+      source: previewUrl, regions: pending, locked: kept, exact: 0,
+      message: 'Ajusta las máscaras seleccionadas. Las regiones verdes están protegidas.',
+      applyLabel: 'Regenerar con estos recortes', skipLabel: 'Volver a la revisión',
+      onApply: edited => regenerate([...kept, ...edited]),
+      onSkip: () => openRegionReview(run, candidate),
+    });
+  };
+  update();
+  dialog.showModal();
+}
+
+function handleDirected(job) {
+  const run = comparison;
+  activeJobId = null;
+  if (run.previewRegionsOnly) {
+    if (run.stopped || job.status === 'cancelled') return finishRegionPreview('Previsualización cancelada.');
+    openRegionEditor({
+      source: previewUrl,
+      regions: job.segmentation || [],
+      exact: Number(byId('baiduExact').value),
+      message: job.error || job.mask_quality?.message || '',
+      applyLabel: 'Guardar regiones',
+      skipLabel: 'Cerrar sin guardar',
+      onApply: regions => {
+        storeRegionPlan(regions);
+        finishRegionPreview('Regiones guardadas. Baidu por partes usará estos recortes al generar.');
+      },
+      onSkip: () => finishRegionPreview('Previsualización cerrada.'),
+    });
+    return;
+  }
+  if (run.stopped || job.status === 'cancelled') return finishDirected('Flujo detenido.');
+  if (run.phase === 'segment') {
+    openRegionEditor({
+      source: previewUrl,
+      regions: job.segmentation || [],
+      exact: Number(byId('baiduExact').value),
+      message: job.error || job.mask_quality?.message || '',
+      onSave: regions => {
+        storeRegionPlan(regions);
+        run.currentCard.score.textContent = 'Regiones guardadas';
+        const message = 'Regiones guardadas. Pulsa «Generar SVG seleccionados» para usarlas.';
+        finishDirected(message);
+        byId('regionPlanStatus').textContent = message;
+        byId('regionPlanStatus').hidden = false;
+      },
+      onApply: regions => {
+        run.phase = 'generate';
+        run.currentCard.score.textContent = 'Vectorizando regiones aprobadas…';
+        void submitDirected('baidu-qwen', { directed: 'true', approved_regions: JSON.stringify(regions) });
+      },
+      onSkip: () => {
+        run.currentCard.score.textContent = 'Omitido';
+        finishGeneration(run);
+      },
+    });
+    return;
+  }
+  const row = document.createElement('li');
+  byId('compareAttempts').append(row);
+  if (run.phase === 'generate') {
+    const result = job.result;
+    if (!result || result.format === 'png') {
+      row.textContent = `${run.label} · ${job.error || 'Sin SVG válido'}`;
+      run.currentCard.score.textContent = "Sin SVG";
+      run.currentCard.detail.textContent = row.textContent;
+      return finishGeneration(run);
+    }
+    const card = run.currentCard;
+    const candidate = { id: job.id, label: run.label, result, card };
+    if (result.regions?.length) {
+      candidate.approvedRegions = new Set(result.regions.filter(region => !region.failed).map(region => region.index));
+      const reviewRegions = document.createElement('button');
+      reviewRegions.type = 'button';
+      reviewRegions.className = 'secondary-button';
+      reviewRegions.textContent = 'Corregir regiones de esta versión';
+      reviewRegions.onclick = () => openRegionReview(run, candidate);
+      card.card.append(reviewRegions);
+    }
+    card.image.src = result.comparison_candidate_url || result.preview_png_url;
+    card.image.hidden = false;
+    card.score.textContent = 'Similitud automática de píxeles · ' + (result.similarity ?? '—') + '/100';
+    if (result.vector_issues?.length) {
+      card.detail.textContent = 'SVG con limitaciones · ' + result.vector_issues.join(', ');
+      const sourceDownload = document.createElement('a');
+      sourceDownload.href = result.download_url;
+      sourceDownload.download = result.filename;
+      sourceDownload.className = 'secondary-button';
+      sourceDownload.textContent = 'Descargar SVG original del motor';
+      const pngDownload = document.createElement('a');
+      pngDownload.href = result.preview_png_url;
+      pngDownload.download = result.filename.replace(/\.svg$/i, '.png');
+      pngDownload.className = 'secondary-button';
+      pngDownload.textContent = 'Descargar vista PNG';
+      card.card.append(sourceDownload, ' ', pngDownload);
+    } else {
+      const download = document.createElement('a');
+      download.href = result.download_url;
+      download.download = result.filename;
+      download.className = 'download-button';
+      download.textContent = result.regions?.length ? 'Descargar SVG ensamblado' : 'Descargar SVG';
+      const prefer = document.createElement('button');
+      prefer.type = 'button';
+      prefer.className = 'secondary-button';
+      prefer.textContent = 'Elegir este SVG';
+      prefer.addEventListener('click', () => {
+        for (const button of byId('batchGallery').querySelectorAll('[aria-pressed]')) {
+          button.setAttribute('aria-pressed', String(button === prefer));
+          button.textContent = button === prefer ? 'Tu elección' : 'Elegir este SVG';
+        }
+        showCandidate(result);
+        byId('rejectResult').hidden = true;
+        byId('compareCandidateLabel').textContent = 'Tu elección · ' + candidate.label;
+      });
+      prefer.setAttribute('aria-pressed', 'false');
+      card.card.append(download, ' ', prefer);
+    }
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'secondary-button';
+    button.title = 'Mostrar este resultado y descargar su SVG si está disponible';
+    button.textContent = `${run.label} · similitud visual ${result.similarity ?? '—'}/100`;
+    button.addEventListener('click', () => {
+      showCandidate(result);
+      byId('rejectResult').hidden = true;
+      byId('compareCandidateLabel').textContent = candidate.label;
+      if (candidate.review && !candidate.review.accepted) setOutputBadge('Requiere revisión', 'error');
+      downloadSelectedSvg(result);
+    });
+    const explanation = document.createElement('p');
+    explanation.className = 'field-help';
+    row.append(button, explanation);
+    if (result.vector_issues?.length) {
+      const unavailable = document.createElement('p');
+      unavailable.className = 'field-help';
+      unavailable.textContent = 'Limitaciones del SVG: ' + result.vector_issues.join(', ');
+      row.append(unavailable);
+    }
+    void explainComparison(result, explanation);
+    if (!result.vector_issues?.length) {
+      run.candidates.push(candidate);
+      if (!run.best || result.similarity > run.best.result.similarity) run.best = candidate;
+    }
+    showCandidate(result);
+    byId('rejectResult').hidden = true;
+    return finishGeneration(run);
+  }
+  const review = job.review;
+  if (!review) {
+    row.textContent = job.error || 'No se pudo completar la revisión.';
+    run.pending.card.score.textContent = 'Evaluación no disponible';
+    run.pending.card.detail.textContent = row.textContent;
+    run.reviewFailed = true;
+    return reviewBatchNext(run);
+  }
+  run.feedback = `${review.detail} ${review.strategy}`.trim();
+  run.reviews.push(`${run.label}: ${review.detail}`);
+  row.textContent = `Sol · ${run.feedback}`;
+  if (review.preview_url) {
+    const link = document.createElement('a');
+    link.href = review.preview_url;
+    link.target = '_blank';
+    link.rel = 'noopener';
+    link.textContent = 'Ver los detalles que revisó Sol';
+    row.append(document.createElement('br'), link);
+  }
+  run.pending.review = review;
+  run.pending.card.score.textContent = 'Sol · ' + review.quality + '/100';
+  run.pending.card.detail.textContent = review.detail;
+  const winner = review.winner === 'previous' ? run.bestReviewed : run.pending;
+  if (winner) run.bestReviewed = {...winner, verdict: run.feedback, quality: review.winner === 'previous' ? winner.quality : review.quality, accepted: review.accepted};
+  reviewBatchNext(run);
+}
+
+async function startComparison() {
+  if (!file || isBusy) return;
+  if (engineSelect.value === 'baidu-qwen') return startDirected(['baidu-qwen']);
+  clearResult();
+  setBusy(true);
+  const extractColor = engineSelect.value === 'color-mask';
+  const maskColor = byId('maskColor').value;
+  const engines = extractColor ? [['color-mask', 'Extracción por color · local']] : [
+    ['curve-inks', 'Potrace · contornos por tinta'],
+    ['flat-inks', 'Trazado local por tintas'],
+    ['vtracer', 'VTracer'],
+    ['baidu', 'Baidu por franjas'],
+    ['baidu-direct', 'Baidu en una pasada'],
+    ['qwen', 'Qwen4 directo'],
+  ];
+  if (!extractColor && engineSelect.value === 'baidu-ernie' && engineAvailability.ernie_ready) engines.push(['baidu-ernie', 'Baidu por partes con ERNIE']);
+  if (!extractColor) {
+    const index = engines.findIndex(([engine]) => engine === engineSelect.value);
+    if (index > 0) engines.unshift(...engines.splice(index, 1));
+  }
+  if (byId('compareCloud').checked) {
+    const cloud = engineAvailability.codex_cli_ready ? 'codex' : engineAvailability.openai_api_ready ? 'openai' : null;
+    if (cloud && !extractColor) {
+      for (const model of ['gpt-6.2-sol', 'gpt-6.2-astra']) {
+        if (engineAvailability.openai_models?.some((entry) => entry.id === model)) engines.push([cloud, model, model]);
+      }
+    }
+    if (engineAvailability.openai_api_ready) engines.push(['imagegen', 'ImageGen · PNG transparente']);
+  }
+  comparison = {
+    engines: engines.filter(([engine]) => !rejectedEngines.has(engine)),
+    index: 0, best: null, stopped: false, maskColor, extractColor,
+    imagegenInstructions: [extractColor ? `Aísla solo el color ${maskColor} del símbolo y sus bordes, elimina los demás colores y conserva los huecos con transparencia.` : '',
+      byId('imagegenInstructions').value.trim()].filter(Boolean).join(' ').slice(0, 2000),
+  };
+  byId('compareReferenceImage').src = previewUrl;
+  byId('compareReference').hidden = false;
+  byId('compareCandidateLabel').hidden = false;
+  byId('compareLayout').classList.add('is-comparing');
+  byId('compareReport').hidden = false;
+  progressBlock.hidden = false;
+  await nextComparisonAttempt();
+}
+
+function finishComparison(message) {
+  const best = comparison.best;
+  comparison = null;
+  activeJobId = null;
+  setBusy(false);
+  byId('compareSummary').textContent = message;
+  byId('progressTrack').classList.remove('is-indeterminate');
+  if (best) {
+    showCandidate(best.result);
+    byId('compareCandidateLabel').textContent = `Resultado seleccionado · ${best.label}`;
+    byId('progressStage').textContent = 'Comparación terminada';
+  } else {
+    setOutputBadge('Sin resultado disponible', 'error');
+    byId('progressStage').textContent = 'Comparación terminada';
+  }
+}
+
+async function nextComparisonAttempt() {
+  if (!comparison) return;
+  if (comparison.stopped || comparison.index >= comparison.engines.length) {
+    const best = comparison.best;
+    finishComparison(comparison.stopped ? 'Comparación detenida.' : best
+      ? `Mejor intento: ${best.label}, ${best.result.similarity}/100. Ningún motor alcanzó el umbral de ${SIMILARITY_TARGET}.`
+      : 'Ningún motor generó un SVG para comparar.');
+    return;
+  }
+  const [engine, label, model] = comparison.engines[comparison.index];
+  byId('compareSummary').textContent = `Intento ${comparison.index + 1} de ${comparison.engines.length} · ${label} · umbral ${SIMILARITY_TARGET}/100`;
+  byId('progressStage').textContent = `Preparando ${label}`;
+  setOutputBadge('Comparando', 'running');
+  const form = new FormData();
+  form.append('file', file, file.name);
+  form.append('background', byId('backgroundSelect').value);
+  form.append('engine', engine);
+  form.append('exact_regions', byId('baiduExact').value);
+  form.append('compare', 'true');
+  if (engine === 'imagegen') form.append('imagegen_instructions', comparison.imagegenInstructions);
+  if (engine === 'color-mask') form.append('mask_color', comparison.maskColor);
+  if (model) form.append('model', model);
+  try {
+    const job = await parseResponse(await fetch('/api/jobs', { method: 'POST', body: form }));
+    activeJobId = job.id;
+    if (comparison.stopped) await fetch(`/api/jobs/${job.id}/cancel`, { method: 'POST' });
+    await pollJob(job.id);
+  } catch (error) {
+    if (!comparison) return;
+    recordComparisonAttempt({ status: 'error', error: error.message });
+  }
+}
+
+function recordComparisonAttempt(job) {
+  const [, label] = comparison.engines[comparison.index];
+  const result = job.result;
+  const row = document.createElement('li');
+  if (result && (Number.isFinite(result.similarity) || comparison.extractColor)) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'secondary-button';
+    button.textContent = comparison.extractColor ? label : `${label} · ${result.similarity}/100${result.engine?.includes('respaldo') ? ' · VTracer de respaldo' : ''}`;
+    const previewCandidate = () => {
+      showCandidate(result);
+      byId('compareCandidateLabel').textContent = `Resultado generado · ${label}`;
+    };
+    button.title = 'Mostrar este resultado y descargar su SVG si está disponible';
+    button.addEventListener('click', () => {
+      previewCandidate();
+      downloadSelectedSvg(result);
+    });
+    row.append(button);
+    previewCandidate();
+    if (!comparison.best || result.similarity > comparison.best.result.similarity) comparison.best = { label, result };
+  } else {
+    row.textContent = `${label} · ${job.status === 'cancelled' ? 'Cancelado' : job.error || 'Sin SVG válido'}`;
+  }
+  byId('compareAttempts').append(row);
+  activeJobId = null;
+  if (result && comparison.extractColor && !comparison.stopped) {
+    finishComparison(`Extracción lista: ${label}. Revisa los contornos y huecos frente al original.`);
+    return;
+  }
+  if (result?.similarity >= SIMILARITY_TARGET && !comparison.stopped) {
+    finishComparison(`Umbral alcanzado: ${label}, ${result.similarity}/100. Comprueba el resultado frente a la referencia.`);
+    return;
+  }
+  comparison.index += 1;
+  window.setTimeout(nextComparisonAttempt, 350);
+}
+
+async function pollJob(jobId) {
+  if (!activeJobId || activeJobId !== jobId) return;
+  try {
+    const job = await parseResponse(await fetch(`/api/jobs/${jobId}`, { cache: 'no-store' }));
+    const pct = Math.max(0, Math.min(100, Number(job.progress) || 0));
+    const estimated = job.progress_is_estimate;
+    const progressTrack = byId('progressTrack');
+    const imagegen = job.stage === 'imagegen';
+    const analysis = ['recommend', 'recommend-sol', 'review-sol', 'plan-baidu'].includes(job.requested_engine);
+    const waiting = imagegen || (analysis && job.status === 'running');
+    progressTrack.classList.toggle('is-indeterminate', waiting || (estimated && ['generating', 'codex', 'openai'].includes(job.stage) && pct >= 88));
+    byId('progressPercent').textContent = waiting ? '—' : `${estimated ? '≈' : ''}${pct}%`;
+    byId('progressFill').style.width = `${pct}%`;
+    if (waiting) progressTrack.removeAttribute('aria-valuenow');
+    else progressTrack.setAttribute('aria-valuenow', String(pct));
+    byId('progressStage').textContent = job.stage_label;
+    byId('elapsedTime').textContent = formatTime(job.elapsed_seconds || 0);
+    byId('progressCaption').textContent = imagegen
+      ? 'ImageGen no informa el avance interno. La app comprobará la transparencia al recibir el PNG.'
+      : analysis && job.status === 'running'
+      ? 'El analista todavía está revisando la imagen.'
+      : estimated
+      ? ['generating', 'codex', 'openai'].includes(job.stage) && pct >= 88
+        ? `${job.stage === 'codex' ? 'Codex' : job.stage === 'openai' ? 'ChatGPT' : 'El modelo local'} sigue trabajando; no informa el avance interno. El porcentaje es orientativo y la barra permanece animada.`
+        : job.stage === 'fallback'
+          ? 'La salida del modelo no fue utilizable; el trazado local está vectorizando la imagen como respaldo.'
+          : ['codex', 'openai'].includes(job.stage)
+            ? 'La IA está analizando la imagen; esta etapa no comunica un porcentaje interno.'
+            : 'Porcentaje aproximado durante la carga o el trazado; 100% llega tras validar el SVG.'
+      : 'El porcentaje refleja la etapa actual del proceso.';
+
+    if (job.status === 'running') {
+      setOutputBadge(analysis ? 'Analizando' : 'Generando', 'running');
+      window.setTimeout(() => pollJob(jobId), 850);
+      return;
+    }
+
+    if (comparison?.directed) {
+      handleDirected(job);
+      return;
+    }
+    if (comparison) {
+      recordComparisonAttempt(job);
+      return;
+    }
+    setBusy(false);
+    if (job.recommendation) {
+      const keepOriginal = job.recommendation.engine === 'keep-original';
+      recommendation = { ...job.recommendation, accepted: !keepOriginal, previousEngine: engineSelect.value };
+      if (!keepOriginal) {
+        engineSelect.value = recommendation.engine;
+        engineSelect.dispatchEvent(new Event('change'));
+      }
+      updateRecommendationCard();
+      byId('recommendationPanel').hidden = false;
+      byId('progressStage').textContent = 'Análisis del motor completado';
+      byId('progressCaption').textContent = keepOriginal
+        ? 'Puedes descargar la referencia tal como la cargaste o generar un SVG si lo necesitas.'
+        : 'Todavía no hay un SVG. Pulsa «Vectorizar con Sol» para generar y revisar, o «Generar SVG» para usar el motor recomendado.';
+      setOutputBadge('Recomendación lista', 'ready');
+      activeJobId = null;
+      return;
+    }
+    if (job.status === 'done' && job.result) {
+      showCandidate(job.result);
+      return;
+    }
+    if (job.status === 'cancelled') {
+      setOutputBadge('Cancelada');
+      byId('progressCaption').textContent = 'La generación se detuvo y liberó el proceso de GPU.';
+      return;
+    }
+    byId('progressPercent').textContent = '—';
+    byId('progressTrack').classList.remove('is-indeterminate');
+    byId('progressTrack').setAttribute('aria-valuenow', '0');
+    byId('progressFill').style.width = '0%';
+    setOutputBadge(analysis ? 'Análisis no completado' : 'No se pudo generar', 'error');
+    if (analysis) byId('progressStage').textContent = 'No se pudo recomendar un motor';
+    const incompleteSvg = (job.error || '').includes('Incomplete SVG');
+    showError(incompleteSvg
+      ? 'El modelo terminó sin completar el SVG. Puede ocurrir con imágenes muy detalladas o con muchos elementos y texto. Prueba recortar la imagen al elemento que necesitas vectorizar y vuelve a pegarla.'
+      : job.error || 'La generación terminó con un error.');
+  } catch (error) {
+    if (comparison?.previewRegionsOnly) {
+      finishRegionPreview('No se pudo consultar la propuesta de Qwen4.');
+      return;
+    }
+    if (comparison?.directed) {
+      finishDirected('Se interrumpió la conexión durante la dirección de Sol.');
+      return;
+    }
+    if (comparison) {
+      finishComparison('Se interrumpió la conexión. Se conservan los intentos disponibles.');
+      return;
+    }
+    setBusy(false);
+    setOutputBadge('Conexión interrumpida', 'error');
+    showError(error.message || 'No se pudo consultar el avance. Recarga la app si el servidor se detuvo.');
+  }
+}
+
+async function cancelGeneration() {
+  if (comparison) comparison.stopped = true;
+  if (!activeJobId) return;
+  cancelButton.disabled = true;
+  cancelButton.textContent = 'Deteniendo…';
+  try {
+    await fetch(`/api/jobs/${activeJobId}/cancel`, { method: 'POST' });
+  } catch (_) {
+    // Polling reports the final state if the connection returns.
+  }
+}
+
+async function checkHealth() {
+  try {
+    const response = await fetch('/api/health', { cache: 'no-store' });
+    const data = await response.json();
+    engineAvailability = data;
+    byId('solAnalyst').disabled = !data.codex_cli_ready ||
+      !data.openai_models?.some((model) => model.id === 'gpt-6.2-sol');
+    if (byId('recommendationAnalyst').value === 'recommend-sol') {
+      byId('analystHelp').textContent = byId('solAnalyst').disabled
+        ? 'Sol no está disponible en la sesión de Codex. Puedes elegir Qwen4 para analizar en local.'
+        : 'Al recomendar con Sol, la imagen se envía a OpenAI a través de tu sesión de Codex.';
+    }
+    byId('imagegenEngine').disabled = !data.openai_api_ready;
+    byId('imagegenEngine').textContent = data.openai_api_ready
+      ? 'ImageGen · PNG transparente'
+      : 'ImageGen · PNG transparente (requiere clave)';
+    byId('imagegenAvailability').textContent = data.openai_api_ready
+      ? 'ImageGen es el último intento y entrega PNG transparente.'
+      : 'ImageGen requiere una clave de OpenAI para habilitarse.';
+    const codexOption = byId('codexEngine');
+    const ernieOption = byId('ernieEngine');
+    ernieOption.disabled = !data.ernie_ready;
+    if (!data.ernie_ready) ernieOption.textContent = 'Baidu por partes · ERNIE (instalación pendiente)';
+    else ernieOption.textContent = 'Baidu por partes · ERNIE AWQ 4 bits (experimental)';
+    codexOption.disabled = !data.codex_cli_ready;
+    codexOption.textContent = data.codex_cli_ready
+      ? 'Codex CLI · cuenta ChatGPT conectada'
+      : 'Codex CLI · inicia sesión para habilitar';
+    const openaiOption = byId('openaiEngine');
+    openaiOption.disabled = !data.openai_api_ready;
+    openaiOption.textContent = data.openai_api_ready
+      ? `ChatGPT API · ${data.openai_model}`
+      : 'ChatGPT API · configura OPENAI_API_KEY';
+    const previousModel = modelSelect.value;
+    const availableModels = Array.isArray(data.openai_models) ? data.openai_models : [];
+    modelSelect.replaceChildren(...availableModels.map((model) => {
+      const option = document.createElement('option');
+      option.value = model.id;
+      option.textContent = model.label;
+      return option;
+    }));
+    if (availableModels.some((model) => model.id === previousModel)) modelSelect.value = previousModel;
+    else if (availableModels.some((model) => model.id === data.default_model)) modelSelect.value = data.default_model;
+    byId('engineModelSettings').hidden = !['codex', 'openai'].includes(engineSelect.value);
+    byId('modelHelp').textContent = data.openai_models?.length
+      ? engineSelect.value === 'codex'
+        ? 'Codex CLI usará exactamente este modelo de tu cuenta ChatGPT.'
+        : 'La API usará este modelo con tu clave de OpenAI.'
+      : 'No se pudo consultar el catálogo de modelos de Codex CLI.';
+    updateEngineDisclosure();
+    const selectedEngine = engineSelect.value;
+    const localSelected = selectedEngine === 'auto';
+    if (localSelected) {
+      setSystemStatus('Estrategia local automática', 'ready');
+      return;
+    }
+    const labels = { 'flat-inks': 'Trazado por tintas seleccionado', vtracer: 'VTracer local seleccionado', baidu: 'Baidu local seleccionado', qwen: 'Qwen4 local seleccionado', codex: 'Codex CLI conectado', openai: 'ChatGPT API configurada' };
+    setSystemStatus(selectedEngine === 'color-mask' ? 'Extracción local seleccionada' :
+        selectedEngine === 'imagegen' ? 'ImageGen seleccionado' :
+        selectedEngine === 'baidu-direct' ? 'Baidu solo seleccionado' :
+      labels[selectedEngine] || 'Baidu por partes seleccionado', 'ready');
+  } catch (_) {
+    setSystemStatus('No se pudo consultar el servidor local', 'error');
+  }
+}
+
+function updateRecommendationCard() {
+  if (!recommendation) return;
+  const option = Array.from(engineSelect.options).find(({value}) => value === recommendation.engine);
+  const keepOriginal = recommendation.engine === 'keep-original';
+  const label = keepOriginal ? 'Conservar el original' : option?.textContent || recommendation.engine;
+  const current = engineSelect.selectedOptions[0]?.textContent;
+  const applied = engineSelect.value === recommendation.engine;
+  byId('recommendationHeading').textContent = `Recomendación de ${recommendation.analyst || 'Qwen4'}`;
+  byId('recommendationName').textContent = label;
+  byId('recommendationSelection').textContent = keepOriginal
+    ? 'Puedes usar el archivo original o elegir un motor para convertirlo.'
+    : recommendation.accepted && applied
+    ? 'Seleccionado para generar y para el primer intento de la comparación.'
+    : `Motor seleccionado actualmente: ${current}`;
+  byId('recommendationText').textContent = [recommendation.reason, recommendation.review].filter(Boolean).join(' ');
+  const button = byId('applyRecommendation');
+  button.disabled = isBusy || (recommendation.accepted && applied);
+  button.textContent = keepOriginal ? 'Descargar original' : recommendation.accepted && applied ? 'Motor seleccionado' : `Seleccionar ${label.split(' · ')[0]}`;
+}
+
+engineSelect.addEventListener('change', () => {
+  if (recommendation && engineSelect.value !== recommendation.engine) recommendation.accepted = false;
+  checkHealth();
+  updateEngineDisclosure();
+  updateRecommendationCard();
+});
+byId('recommendationAnalyst').addEventListener('change', () => {
+  const cloud = byId('recommendationAnalyst').value === 'recommend-sol';
+  recommendButton.textContent = cloud ? 'Recomendar con Sol' : 'Recomendar motor';
+  byId('analystHelp').textContent = cloud
+    ? 'Al recomendar con Sol, la imagen se envía a OpenAI a través de tu sesión de Codex.'
+    : 'Qwen4 analiza la referencia en este equipo.';
+});
+modelSelect.addEventListener('change', updateEngineDisclosure);
+byId('previewBackground').addEventListener('change', (event) => {
+  const stage = byId('vectorStage');
+  const background = event.target.value;
+  stage.classList.toggle('checkerboard', background === 'grid');
+  stage.dataset.background = background;
+  stage.style.backgroundColor = background === 'original' ? stage.dataset.detectedColor : '';
+});
+
+dropzone.addEventListener('click', (event) => {
+  if (event.target.closest('button')) return;
+  fileInput.click();
+});
+dropzone.addEventListener('keydown', (event) => {
+  if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); fileInput.click(); }
+});
+fileInput.addEventListener('change', () => chooseFile(fileInput.files?.[0]));
+byId('removeFile').addEventListener('click', clearFile);
+generateButton.addEventListener('click', startGeneration);
+compareButton.addEventListener('click', startComparison);
+function updateInitialEngines() {
+  const choices = byId('engineChoices');
+  const checked = new Set(Array.from(choices.querySelectorAll('input:checked'), input => input.value));
+  const explicit = new Set(Array.from(choices.querySelectorAll('input[data-explicit]'), input => input.value));
+  if (!choices.children.length) checked.add('baidu-direct');
+  choices.replaceChildren(...directedOptions({
+    engines: DIRECTED_ROUTES, allowCloud: byId('directedCloud').checked,
+  }).map(([id, name]) => {
+    const label = document.createElement('label');
+    label.style.display = 'block';
+    const input = document.createElement('input');
+    input.type = 'checkbox';
+    input.value = id;
+    input.checked = checked.has(id);
+    if (explicit.has(id)) input.dataset.explicit = 'true';
+    label.append(input, ' ' + name + (id === 'baidu-direct' ? ' (primera opción local)' : ''));
+    return label;
+  }));
+  updateAllEngines();
+}
+
+function updateAllEngines() {
+  byId('allEngines').checked = Array.from(byId('engineChoices').querySelectorAll('input')).every(input => input.checked);
+}
+byId('engineChoices').addEventListener('change', event => {
+  event.target.dataset.explicit = 'true';
+  const defaultDirect = byId('engineChoices').querySelector('input[value="baidu-direct"]');
+  if (event.target.value === 'baidu-qwen' && event.target.checked && !defaultDirect.dataset.explicit) {
+    defaultDirect.checked = false;
+  }
+  updateAllEngines();
+});
+byId('allEngines').addEventListener('change', event => {
+  for (const input of byId('engineChoices').querySelectorAll('input')) {
+    input.checked = event.target.checked;
+    input.dataset.explicit = 'true';
+  }
+});
+updateInitialEngines();
+byId('directedCloud').addEventListener('change', updateInitialEngines);
+byId('previewRegionsButton').addEventListener('click', previewRegions);
+byId('baiduExact').addEventListener('change', () => {
+  byId('regionPlanStatus').hidden = !currentRegionPlan();
+});
+byId('directButton').addEventListener('click', () => startDirected());
+recommendButton.addEventListener('click', async () => {
+  if (!file || isBusy) return;
+  clearResult();
+  recommendation = null;
+  byId('recommendationPanel').hidden = true;
+  setBusy(true);
+  progressBlock.hidden = false;
+  setOutputBadge('Analizando', 'running');
+  const analyst = byId('recommendationAnalyst').value;
+  byId('progressStage').textContent = analyst === 'recommend-sol' ? 'Preparando análisis con Sol' : 'Preparando análisis local';
+  const form = new FormData();
+  form.append('file', file, file.name);
+  form.append('engine', analyst);
+  form.append('allow_original', String(byId('allowOriginal').checked));
+  form.append('rejected_engines', [...rejectedEngines].join(','));
+  try {
+    const job = await parseResponse(await fetch('/api/jobs', { method: 'POST', body: form }));
+    activeJobId = job.id;
+    await pollJob(job.id);
+  } catch (error) {
+    setBusy(false);
+    setOutputBadge('Análisis no disponible', 'error');
+    showError(error.message);
+  }
+});
+byId('applyRecommendation').addEventListener('click', () => {
+  if (!recommendation || isBusy) return;
+  if (recommendation.engine === 'keep-original') {
+    if (!file || !previewUrl) return;
+    const download = document.createElement('a');
+    download.href = previewUrl;
+    download.download = file.name;
+    download.click();
+    return;
+  }
+  recommendation.accepted = true;
+  engineSelect.value = recommendation.engine;
+  engineSelect.dispatchEvent(new Event('change'));
+});
+byId('rejectRecommendation').addEventListener('click', () => {
+  if (isBusy) return;
+  const previous = recommendation?.previousEngine;
+  const restore = recommendation?.accepted && engineSelect.value === recommendation.engine;
+  recommendation = null;
+  if (restore && Array.from(engineSelect.options).some((option) => option.value === previous && !option.disabled)) {
+    engineSelect.value = previous;
+    engineSelect.dispatchEvent(new Event('change'));
+  }
+  byId('recommendationPanel').hidden = true;
+  byId('progressStage').textContent = 'Recomendación descartada';
+  byId('progressCaption').textContent = 'Puedes elegir otro motor en el selector.';
+  setOutputBadge('Esperando generación');
+});
+byId('rejectResult').addEventListener('click', () => {
+  if (!shownEngine) return;
+  if (isBusy || finishedDirected) return;
+  rejectedEngines.add(shownEngine);
+  if (feedbackKey) {
+    try { localStorage.setItem(feedbackKey, JSON.stringify([...rejectedEngines])); } catch (_) {}
+  }
+  if (recommendation?.engine === shownEngine) {
+    recommendation = null;
+    byId('recommendationPanel').hidden = true;
+  }
+  startComparison();
+});
+pasteButton.addEventListener('click', pasteFromClipboard);
+cancelButton.addEventListener('click', cancelGeneration);
+['dragenter', 'dragover'].forEach((name) => dropzone.addEventListener(name, (event) => {
+  event.preventDefault();
+  if (!isBusy) dropzone.classList.add('is-over');
+}));
+['dragleave', 'drop'].forEach((name) => dropzone.addEventListener(name, (event) => {
+  event.preventDefault();
+  dropzone.classList.remove('is-over');
+}));
+dropzone.addEventListener('drop', (event) => chooseFile(event.dataTransfer?.files?.[0]));
+window.addEventListener('beforeunload', () => { if (previewUrl) URL.revokeObjectURL(previewUrl); });
+
+checkHealth();
+
+
+
+async function reopenSavedResults() {
+  const ids = new URLSearchParams(location.search).get('results')?.split(',') || [];
+  if (!ids.length || ids.length > 12 || ids.some(id => !/^[a-f0-9]{32}$/.test(id))) return;
+  try {
+    const results = await Promise.all(ids.map(async id => parseResponse(await fetch('/api/jobs/' + id))));
+    if (results.some(job => !job.result || job.status !== 'done')) throw new Error('Hay resultados que ya no están disponibles.');
+    const original = await fetch('/api/jobs/' + ids[0] + '/source');
+    if (!original.ok) throw new Error('La referencia original no está disponible.');
+    const blob = await original.blob();
+    await chooseFile(new File([blob], results[0].filename, {type: blob.type}));
+    const run = {directed:true, phase:'generate', queue:[], candidates:[], attemptCount:results.length};
+    byId('compareReferenceImage').src = previewUrl;
+    byId('compareReference').hidden = false;
+    byId('compareCandidateLabel').hidden = false;
+    byId('compareLayout').classList.add('is-comparing');
+    byId('compareReport').hidden = false;
+    for (const job of results) {
+      comparison = run;
+      run.label = DIRECTED_ROUTES.find(([id]) => id === job.requested_engine)?.[1] || job.result.engine;
+      run.currentCard = createBatchCard(job.requested_engine, run.label);
+      handleDirected(job);
+    }
+  } catch (error) {
+    showError(error.message);
+  }
+}
+void reopenSavedResults();
