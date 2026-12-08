@@ -353,6 +353,7 @@ async function startGeneration() {
     await pollJob(job.id);
   } catch (error) {
     setBusy(false);
+    progressBlock.hidden = true;
     setOutputBadge('Revisa la configuración', 'error');
     showError(error.message || 'No se pudo iniciar la generación.');
     setSystemStatus('Revisa la GPU local', 'error');
