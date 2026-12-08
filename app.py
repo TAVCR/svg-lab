@@ -28,14 +28,14 @@ STATIC_DIR = APP_ROOT / "static"
 JOBS_DIR = APP_ROOT / "data" / "jobs"
 JOBS_DIR.mkdir(parents=True, exist_ok=True)
 
-PYTHON = Path("/root/unlimited-svg/.venv-svg-hf/bin/python")
+PYTHON = Path(os.environ.get("SVG_LAB_PYTHON", "/root/unlimited-svg/.venv-svg-hf/bin/python"))
 POTRACE_HOME = APP_ROOT / "tools" / "potrace"
-VTRACER_PYTHON = Path("/root/unlimited-svg/.venv-vtracer/bin/python")
-ERNIE_SERVER = Path("/root/.venv-svg-ernie/bin/vllm")
-ERNIE_WEIGHTS = Path("/mnt/k/LOCAL IA MODELS/ERNIE-VL/awq4")
+VTRACER_PYTHON = Path(os.environ.get("SVG_LAB_VTRACER_PYTHON", "/root/unlimited-svg/.venv-vtracer/bin/python"))
+ERNIE_SERVER = Path(os.environ.get("SVG_LAB_ERNIE_SERVER", "/root/.venv-svg-ernie/bin/vllm"))
+ERNIE_WEIGHTS = Path(os.environ.get("SVG_LAB_ERNIE_WEIGHTS", "/mnt/k/LOCAL IA MODELS/ERNIE-VL/awq4"))
 CODEX_BRIDGE = APP_ROOT / "codex_svg.ps1"
-MODEL_SCRIPT = Path("/root/unlimited-svg/upstream/infer_hf.py")
-HF_HOME = Path("/mnt/k/LOCAL IA MODELS/Unlimited-SVG/huggingface")
+MODEL_SCRIPT = Path(os.environ.get("SVG_LAB_MODEL_SCRIPT", "/root/unlimited-svg/upstream/infer_hf.py"))
+HF_HOME = Path(os.environ.get("SVG_LAB_HF_HOME", "/mnt/k/LOCAL IA MODELS/Unlimited-SVG/huggingface"))
 MODEL_SNAPSHOT = HF_HOME / "hub" / "models--baidu--Unlimited-SVG" / "snapshots"
 MAX_UPLOAD_BYTES = 25 * 1024 * 1024
 MAX_IMAGE_PIXELS = 30_000_000
@@ -429,7 +429,7 @@ def _prepare_small_ink_logo(source: Path, target: Path) -> Path:
     return target
 
 
-OMNISVG_ROOT = Path("/mnt/k/LOCAL IA MODELS/OmniSVG")
+OMNISVG_ROOT = Path(os.environ.get("SVG_LAB_OMNISVG_ROOT", "/mnt/k/LOCAL IA MODELS/OmniSVG"))
 OMNISVG_PYTHON = Path("/root/.venv-omnisvg/bin/python")
 
 

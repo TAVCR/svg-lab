@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
-APP_DIR="/mnt/k/LOCAL IA MODELS/SVG LAB"
+APP_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PID_FILE="$APP_DIR/server.pid"
 if [[ ! -s "$PID_FILE" ]]; then
   echo "SVG LAB ya estaba detenido."
