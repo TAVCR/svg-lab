@@ -676,13 +676,16 @@ function openRegionReview(run, candidate) {
   const regions = candidate.result.regions;
   const approved = candidate.approvedRegions;
   const retry = byId('retryPendingRegions');
+  const engineSelects = new Map();
+  const notes = new Map();
+  const perRegionButtons = [];
   const update = () => {
     byId('regionReviewStatus').textContent = (regions.length - approved.size) + ' para regenerar · ' + approved.size + ' para conservar';
     retry.textContent = 'Regenerar selección (' + (regions.length - approved.size) + ')';
     retry.disabled = approved.size === regions.length || isBusy;
     byId('editPendingRegions').disabled = retry.disabled;
+    for (const button of perRegionButtons) button.disabled = isBusy;
   };
-  const engineSelects = new Map();
   byId('regionReviewCards').replaceChildren(...regions.map(region => {
     const card = document.createElement('article');
     card.className = 'batch-card';
@@ -740,12 +743,53 @@ function openRegionReview(run, candidate) {
         : 'Sugerencia: contenido complejo o degradados; Unlimited-SVG suele fidelizar mejor.';
       card.append(hint);
     }
-    card.append(heading, pair, label, engineRow);
+    const instructionsLabel = document.createElement('label');
+    instructionsLabel.className = 'region-instructions';
+    const instructionsInput = document.createElement('textarea');
+    instructionsInput.rows = 2;
+    instructionsInput.maxLength = 400;
+    instructionsInput.placeholder = 'Opcional: qué debe ajustar Qwen4 en esta máscara. Ej.: incluye el borde blanco completo de la P.';
+    instructionsInput.setAttribute('aria-label', 'Instrucciones para Qwen4 de la región ' + (region.index + 1));
+    notes.set(region.index, instructionsInput);
+    instructionsLabel.append('Instrucciones para Qwen4 (esta máscara): ', instructionsInput);
+    const actions = document.createElement('div');
+    actions.className = 'region-review-actions';
+    const regenOne = document.createElement('button');
+    regenOne.type = 'button';
+    regenOne.className = 'primary-button';
+    regenOne.textContent = 'Regenerar esta región + SVG completo';
+    regenOne.onclick = () => submitRetry(new Set([region.index]));
+    const editOne = document.createElement('button');
+    editOne.type = 'button';
+    editOne.className = 'secondary-button';
+    editOne.textContent = 'Editar máscara';
+    editOne.onclick = () => {
+      const pendingIndices = [region.index];
+      dialog.close();
+      openRegionEditor({
+        source: previewUrl,
+        regions: [shapeOnly(region)],
+        locked: regions.filter(other => other.index !== region.index).map(shapeOnly),
+        exact: 0,
+        message: 'Ajusta solo la máscara de la región ' + (region.index + 1) + '. El resto queda protegido.',
+        applyLabel: 'Regenerar con esta máscara', skipLabel: 'Volver a la revisión',
+        onApply: edited => submitRetry(
+          new Set(pendingIndices),
+          new Map(edited.slice(0, pendingIndices.length).map((editedRegion, position) => [pendingIndices[position], editedRegion])),
+        ),
+        onSkip: () => openRegionReview(run, candidate),
+      });
+    };
+    actions.append(regenOne, editOne);
+    perRegionButtons.push(regenOne, editOne);
+    card.append(heading, pair, label, engineRow, instructionsLabel, actions);
     return card;
   }));
   const shapeOnly = ({shape, points, id, margin}) => ({shape, points, ...(id ? {id} : {}), ...(margin != null ? {margin} : {})});
-  const regenerate = updated => {
-    if (isBusy || finishedDirected !== run || updated.length <= approved.size) return;
+  const submitRetry = (pending, overrides = new Map()) => {
+    if (finishedDirected !== run) return;
+    if (isBusy) return showError('Hay una generación en curso; espera a que termine para regenerar.');
+    if (!pending.size) return;
     if (dialog.open) dialog.close();
     comparison = run;
     finishedDirected = null;
@@ -753,35 +797,46 @@ function openRegionReview(run, candidate) {
     run.phase = 'generate';
     run.label = 'Baidu por partes · revisión ' + (++run.attemptCount);
     run.currentCard = createBatchCard('baidu-qwen', run.label);
-    run.currentCard.score.textContent = 'Regenerando ' + (updated.length - approved.size) + ' regiones pendientes…';
+    run.currentCard.score.textContent = 'Regenerando ' + pending.size + ' de ' + regions.length + ' regiones…';
     setBusy(true);
     byId('judgeBatch').hidden = true;
     byId('reviewLatestRegions').hidden = true;
+    const globalEngine = byId('pendingRegionEngine').value;
     const engines = {};
-    for (const region of regions) {
-      if (approved.has(region.index)) continue;
-      const select = engineSelects.get(region.index);
-      if (select && select.value !== byId('pendingRegionEngine').value) engines[region.index] = select.value;
+    const instructions = {};
+    let anyBaidu = false;
+    for (const index of pending) {
+      const select = engineSelects.get(index);
+      const value = select ? select.value : globalEngine;
+      if (value === 'baidu') anyBaidu = true;
+      if (value !== globalEngine) engines[index] = value;
+      const text = (notes.get(index)?.value || '').trim();
+      if (text) instructions[index] = text;
     }
     void submitDirected('baidu-qwen', {
       directed: 'true',
-      approved_regions: JSON.stringify(updated),
+      approved_regions: JSON.stringify(regions.map(region => overrides.get(region.index) ?? shapeOnly(region))),
       region_source_id: candidate.id,
-      keep_region_indices: JSON.stringify([...approved]),
-      region_retry_engine: byId('pendingRegionEngine').value,
+      keep_region_indices: JSON.stringify(regions.map(region => region.index).filter(index => !pending.has(index))),
+      region_retry_engine: anyBaidu ? globalEngine : 'potrace',
       ...(Object.keys(engines).length ? { region_retry_engines: JSON.stringify(engines) } : {}),
+      ...(Object.keys(instructions).length ? { region_instructions: JSON.stringify(instructions) } : {}),
     });
   };
-  retry.onclick = () => regenerate(regions.map(shapeOnly));
+  retry.onclick = () => submitRetry(new Set(regions.filter(region => !approved.has(region.index)).map(region => region.index)));
   byId('editPendingRegions').onclick = () => {
     const kept = regions.filter(region => approved.has(region.index)).map(shapeOnly);
-    const pending = regions.filter(region => !approved.has(region.index)).map(shapeOnly);
+    const pendingRegions = regions.filter(region => !approved.has(region.index));
+    const pendingIndices = pendingRegions.map(region => region.index);
     dialog.close();
     openRegionEditor({
-      source: previewUrl, regions: pending, locked: kept, exact: 0,
+      source: previewUrl, regions: pendingRegions.map(shapeOnly), locked: kept, exact: 0,
       message: 'Ajusta las máscaras seleccionadas. Las regiones verdes están protegidas.',
       applyLabel: 'Regenerar con estos recortes', skipLabel: 'Volver a la revisión',
-      onApply: edited => regenerate([...kept, ...edited]),
+      onApply: edited => submitRetry(
+        new Set(pendingIndices),
+        new Map(edited.slice(0, pendingIndices.length).map((editedRegion, position) => [pendingIndices[position], editedRegion])),
+      ),
       onSkip: () => openRegionReview(run, candidate),
     });
   };

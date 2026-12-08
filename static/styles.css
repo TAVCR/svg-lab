@@ -286,6 +286,11 @@ h2 { margin: 0; font: 650 21px/1.2 "Bahnschrift", "Segoe UI", sans-serif; letter
 .region-engine-row { display: flex; gap: .4rem; align-items: center; margin-top: .5rem; font-size: .85rem; }
 .region-engine-select { padding: .25rem .4rem; border: 1px solid #b9c6c9; border-radius: .4rem; background: #fff; font-size: .85rem; }
 .region-engine-hint { margin: .35rem 0 0; color: #4a5a60; font-size: .8rem; }
+#regionReviewCards label.region-instructions { display: block; min-height: 0; cursor: auto; margin-top: .55rem; font-size: .85rem; font-weight: 600; }
+#regionReviewCards label.region-instructions textarea { display: block; width: 100%; min-height: 64px; margin-top: .3rem; padding: 9px 12px; resize: vertical; font: inherit; }
+.region-review-actions { display: flex; flex-wrap: wrap; gap: .45rem; margin-top: .55rem; }
+.region-review-actions .primary-button, .region-review-actions .secondary-button { flex: 0 1 auto; }
+.secondary-button:disabled { color: #839294; border-color: #d5dfe0; background: #f2f5f5; cursor: not-allowed; }
 
 #regionOverlay polygon[data-region] { cursor: move; }
 #regionOverlay .region-handle { cursor: crosshair; }
