@@ -21,8 +21,25 @@
   - BP: cobertura de tinta 91.9%→100%.
 - Pendiente: comparación vectorización completa vs segmentada (métricas de SVG) y tabla de recursos.
 
+## Fase 5 — Selección de motor por segmento ✅ (2026-12-08)
+- `_flat_ink_hint(path)`: analiza el recorte de cada región (paleta de tintas planas, % de píxeles explicados ≥82%) y sugiere `potrace` (tinta plana, ≤4 tintas) o `baidu` (complejo/degradados/paleta amplia).
+- API: nuevo campo opcional `region_retry_engines` (mapa posición→motor) en el reintento `baidu-qwen`; validado (400 si inválido o sin fuente de reintento). El bucle de generación aplica el motor por región y combina etiquetas cuando ambos motores intervienen.
+- UI: cada tarjeta de revisión muestra la sugerencia y un selector de motor por región; solo se envían los motores que difieren del selector global.
+- Tests: `tools/test_engine_hint_cases.py` (plano→potrace, degradado→baidu, 6 tintas→baidu) OK; suite de máscaras 2/2 OK; sintaxis app.py/app.js validada; servidor reiniciado y health OK.
+- Corrección de bug hallada en la prueba: eje de canales `axis=1`→`axis=2` en el cálculo de tinta.
+
 ## Estado de fases pendientes
-- Fase 5: selección de motor por segmento (sugerencias) — pendiente.
+- Fases 7–10: documentación y preparación de repo — pendientes.
+- Fase 11: revisión final — pendiente.
+- Fase 12: informe final — pendiente.
+
+## Fases completadas (resumen)
+- **Fase 1**: auditoría inicial del repositorio ✅
+- **Fase 2**: decisiones de arquitectura (no SAM 2, sin dependencias nuevas) ✅
+- **Fase 3**: máscara híbrida Qwen4+OpenCV (`hybrid_masks.py`) ✅
+- **Fase 4**: benchmark reproducible (`tools/benchmark_masks.py`) ✅
+- **Fase 5**: selección de motor por segmento (`_flat_ink_hint`, `region_retry_engines`) ✅
+- **Fase 6**: evaluación reproducible (`EVALUACION.md`, `tools/report_results.py`) ✅
 - Fase 7: auditoría offline/telemetría — pendiente.
 - Fases 8–10: documentación, repo GitHub, licencias — pendiente.
 - Fase 12: informe final v0.1.0 — pendiente.
