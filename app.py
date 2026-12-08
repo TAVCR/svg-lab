@@ -519,6 +519,45 @@ def _run_vtracer(job_id: str, source: Path, output: Path, fidelity: bool = False
         raise RuntimeError("VTracer no produjo un SVG válido.")
 
 
+def _flat_ink_hint(path: Path) -> str:
+    """Sugiere el motor adecuado para un segmento: Potrace si la tinta es plana y compacta."""
+    import numpy as np
+
+    try:
+        with Image.open(path) as opened:
+            image = ImageOps.exif_transpose(opened).convert("RGBA")
+        image.thumbnail((320, 320), Image.Resampling.LANCZOS)
+        rgba = np.asarray(image).astype(np.float32)
+        rgb, opacity = rgba[:, :, :3], rgba[:, :, 3] / 255
+        if opacity.min() == 1:
+            border = np.concatenate((rgb[0], rgb[-1], rgb[:, 0], rgb[:, -1]))
+            backdrop = np.median(border, axis=0)
+            ink = rgb[np.max(np.abs(rgb - backdrop), axis=2) > 44]
+        else:
+            ink = rgb[opacity >= .9]
+        if len(ink) < 20:
+            return "baidu"
+        sampled = ink[::max(1, len(ink) // 20000)]
+        buckets = Counter(map(tuple, (sampled.astype("uint8") // 24).tolist()))
+        colors = []
+        for bucket, count in buckets.most_common(30):
+            if count < max(4, len(sampled) * .008):
+                break
+            mask = ((sampled.astype("uint8") // 24) == bucket).all(axis=1)
+            value = np.median(sampled[mask], axis=0)
+            if all(np.max(np.abs(value - color)) > 44 for color in colors):
+                colors.append(value)
+            if len(colors) == 6:
+                break
+        if not colors or len(colors) > 4:
+            return "baidu"
+        palette = np.array(colors)
+        explained = np.mean(np.min(np.max(np.abs(sampled[:, None, :] - palette), axis=2), axis=1) < 48)
+        return "potrace" if explained >= .82 else "baidu"
+    except Exception:
+        return "baidu"
+
+
 def _trace_flat_inks(job_id: str, source: Path, folder: Path, output: Path, curves: bool = False) -> None:
     """Trace separate ink masks without redrawing typography."""
     import numpy as np
@@ -1764,6 +1803,7 @@ def _run_job(job_id: str) -> None:
                 _set_stage(job_id, "loading")
             outputs = []
             failed_regions = []
+            used_engines = set()
             for index, band in enumerate(bands or [(prepared, None)]):
                 if band is None:
                     job["logs"].append(f"Región {index + 1}: la máscara no contiene contenido visible; se omite en este intento.")
@@ -1784,12 +1824,13 @@ def _run_job(job_id: str) -> None:
                         failed_regions.append(index)
                         job["logs"].append(f"Región {index + 1}: no hay versión aprobada que conservar; se omite.")
                     continue
-                if job["region_retry_engine"] == "potrace" and box:
+                engine_for_region = job.get("region_retry_engines", {}).get(index, job["region_retry_engine"])
+                if engine_for_region == "potrace" and box:
                     output_svg = work / "output.svg"
                     _trace_flat_inks(job_id, input_path, work, output_svg, curves=True)
                     outputs.append((output_svg, box))
+                    used_engines.add("potrace")
                     job["logs"].append(f"Región {index + 1}: trazada con Potrace.")
-                    model_label = "Regiones aprobadas + Potrace local"
                     continue
                 process = subprocess.Popen(
                     [str(PYTHON), "-u", str(MODEL_SCRIPT), str(input_path)],
@@ -1824,6 +1865,11 @@ def _run_job(job_id: str) -> None:
                     fallback_reason = f"Unlimited-SVG terminó con código {return_code}."
                     break
                 outputs.append((work / "output.svg", box))
+                used_engines.add("baidu")
+            if used_engines == {"potrace"}:
+                model_label = "Regiones aprobadas + Potrace local"
+            elif len(used_engines) > 1:
+                model_label = "Regiones aprobadas · Unlimited-SVG + Potrace local"
             if bands and fallback_reason is None:
                 if not outputs:
                     fallback_reason = "Ninguna región pudo vectorizarse en este intento."
@@ -1925,6 +1971,8 @@ def _run_job(job_id: str) -> None:
                     "reused": index in job["keep_region_indices"],
                     "failed": index in job.get("failed_region_indices", []),
                     "score": score,
+                    "engine_hint": _flat_ink_hint(folder / f"part-{index}.png")
+                    if (folder / f"part-{index}.png").is_file() else None,
                     "preview_url": f"/api/jobs/{job_id}/regions/{index}/preview",
                     "reference_url": f"/api/jobs/{job_id}/regions/{index}/reference",
                 })
@@ -2033,6 +2081,7 @@ async def create_job(
     region_source_id: str = Form(""),
     keep_region_indices: str = Form("[]"),
     region_retry_engine: str = Form("baidu"),
+    region_retry_engines: str = Form(""),
     candidate_id: str = Form(""),
     incumbent_id: str = Form(""),
     review_options: str = Form(""),
@@ -2060,7 +2109,24 @@ async def create_job(
             raise HTTPException(400, "El modelo elegido no está disponible en la lista actual de OpenAI.")
     if engine == "baidu-ernie" and not _ernie_ready():
         raise HTTPException(503, "ERNIE aún no tiene instalados el modelo y el entorno completos.")
-    uses_baidu = region_retry_engine != "potrace" and engine in {"auto", "baidu", "baidu-direct", "baidu-qwen", "baidu-ernie"}
+    retry_engines = {}
+    if region_retry_engines:
+        try:
+            parsed = json.loads(region_retry_engines)
+            if not isinstance(parsed, dict) or not 1 <= len(parsed) <= 12:
+                raise ValueError
+            for key, value in parsed.items():
+                index = int(key)
+                if value not in {"baidu", "potrace"} or not 0 <= index <= 11:
+                    raise ValueError
+                retry_engines[index] = value
+        except (TypeError, ValueError):
+            raise HTTPException(400, "El mapa de motores por región no es válido.") from None
+        if not region_source_id:
+            raise HTTPException(400, "Los motores por región requieren una fuente de reintento.")
+    uses_baidu = (region_retry_engine != "potrace"
+                  or any(name == "baidu" for name in retry_engines.values())) \
+        and engine in {"auto", "baidu", "baidu-direct", "baidu-qwen", "baidu-ernie"}
     if uses_baidu and not model_ready():
         raise HTTPException(503, "No se encontraron los pesos locales de Unlimited-SVG.")
     gpu = gpu_status()
@@ -2198,6 +2264,7 @@ async def create_job(
             "region_source": region_source,
             "keep_region_indices": kept,
             "region_retry_engine": region_retry_engine,
+            "region_retry_engines": retry_engines,
             "region_retry_number": min(12, 1 + region_source["region_retry_number"]) if region_source else 0,
             "review_candidate": candidate,
             "incumbent": incumbent,

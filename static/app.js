@@ -681,6 +681,7 @@ function openRegionReview(run, candidate) {
     retry.disabled = approved.size === regions.length || isBusy;
     byId('editPendingRegions').disabled = retry.disabled;
   };
+  const engineSelects = new Map();
   byId('regionReviewCards').replaceChildren(...regions.map(region => {
     const card = document.createElement('article');
     card.className = 'batch-card';
@@ -717,7 +718,28 @@ function openRegionReview(run, candidate) {
       note.textContent = 'Esta región falló en el último intento: no hay vector que conservar. Déjala pendiente y regénerala.';
       card.append(note);
     }
-    card.append(heading, pair, label);
+    const engineRow = document.createElement('label');
+    engineRow.className = 'region-engine-row';
+    const engineSelect = document.createElement('select');
+    engineSelect.className = 'region-engine-select';
+    for (const [value, text] of [['baidu', 'Unlimited-SVG (complejos o degradados)'], ['potrace', 'Potrace (tinta plana)']]) {
+      const option = document.createElement('option');
+      option.value = value;
+      option.textContent = text;
+      engineSelect.append(option);
+    }
+    engineSelect.value = region.engine_hint || byId('pendingRegionEngine').value;
+    engineSelects.set(region.index, engineSelect);
+    engineRow.append('Motor para esta región: ', engineSelect);
+    if (region.engine_hint) {
+      const hint = document.createElement('p');
+      hint.className = 'region-engine-hint';
+      hint.textContent = region.engine_hint === 'potrace'
+        ? 'Sugerencia: tinta plana detectada; Potrace conserva contornos exactos sin reinterpretar.'
+        : 'Sugerencia: contenido complejo o degradados; Unlimited-SVG suele fidelizar mejor.';
+      card.append(hint);
+    }
+    card.append(heading, pair, label, engineRow);
     return card;
   }));
   const shapeOnly = ({shape, points, id, margin}) => ({shape, points, ...(id ? {id} : {}), ...(margin != null ? {margin} : {})});
@@ -734,12 +756,19 @@ function openRegionReview(run, candidate) {
     setBusy(true);
     byId('judgeBatch').hidden = true;
     byId('reviewLatestRegions').hidden = true;
+    const engines = {};
+    for (const region of regions) {
+      if (approved.has(region.index)) continue;
+      const select = engineSelects.get(region.index);
+      if (select && select.value !== byId('pendingRegionEngine').value) engines[region.index] = select.value;
+    }
     void submitDirected('baidu-qwen', {
       directed: 'true',
       approved_regions: JSON.stringify(updated),
       region_source_id: candidate.id,
       keep_region_indices: JSON.stringify([...approved]),
       region_retry_engine: byId('pendingRegionEngine').value,
+      ...(Object.keys(engines).length ? { region_retry_engines: JSON.stringify(engines) } : {}),
     });
   };
   retry.onclick = () => regenerate(regions.map(shapeOnly));
