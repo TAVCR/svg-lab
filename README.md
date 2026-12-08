@@ -1,0 +1,151 @@
+# SVG LAB
+
+Local application to convert images and logos into SVG, with semantic region
+planning, per-region approval, and a manual vector editor.
+
+Spanish version: [README.es.md](README.es.md)
+
+## What it does
+
+SVG LAB takes a raster image (PNG, JPG, etc.) and produces an editable SVG:
+
+1. A vision-language model (Qwen4, run locally through llama.cpp) proposes
+   semantic regions of the image (glyphs, blocks, strokes).
+2. A hybrid OpenCV pass refines those regions into clean polygons using
+   connected components, morphology, and contour approximation, with a quality
+   guard that keeps the previous version if the refinement makes coverage or
+   overlap worse.
+3. You review each region in the UI, approve or reject it, and choose an
+   engine per region (the app suggests Potrace for flat-ink regions and
+   Unlimited-SVG for complex or gradient regions).
+4. Approved regions are vectorized, assembled into a single SVG, and compared
+   pixel-by-pixel against the original (visual similarity, 0–100).
+5. A manual region editor (undo/redo, snap-to-ink, per-region margin, zoom and
+   pan) lets you fix anything by hand before downloading.
+
+The server binds only to `127.0.0.1` and starts with Hugging Face offline
+mode enabled. There is no telemetry. Network-based engines are used only if
+you explicitly select them.
+
+## Requirements
+
+- Windows with WSL2 (Ubuntu) — the web server runs inside WSL.
+- NVIDIA GPU. Unlimited-SVG requires at least 8 GB of free VRAM (the app
+  checks this before starting a job and refuses to load the model otherwise).
+- A Python virtual environment inside WSL with FastAPI, uvicorn, OpenCV,
+  Pillow, NumPy, and CairoSVG installed.
+- llama.cpp for Windows to run Qwen4 (GGUF) on the Windows side.
+- Optional: a local vLLM server for ERNIE-VL; OmniSVG for an extra engine.
+
+Model weights are **not** included in this repository. You must download them
+yourself (see below).
+
+## Installation
+
+1. Clone the repository and open it from WSL.
+
+2. Obtain the weights (outside the repo):
+   - Baidu **Unlimited-SVG** (Hugging Face, MIT license). Point `SVG_LAB_HF_HOME`
+     at a Hugging Face cache directory that contains it.
+   - **Qwen4-35B-A3B** GGUF + mmproj (Apache-2.0), placed under a llama.cpp
+     root directory. Point `QWEN_LLAMA_ROOT` at that directory.
+   - Optional: **ERNIE-VL** AWQ weights served by a local vLLM instance
+     (license pending verification — see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)).
+
+3. Configure paths with environment variables. The defaults baked into the
+   scripts point to the original development machine and will not work on
+   yours; override them:
+
+   | Variable | Purpose |
+   |---|---|
+   | `SVG_LAB_PYTHON` | Python interpreter used by the server (inside WSL) |
+   | `SVG_LAB_VTRACER_PYTHON` | Python environment for the vtracer fallback |
+   | `SVG_LAB_HF_HOME` | Hugging Face cache containing Unlimited-SVG |
+   | `SVG_LAB_ERNIE_SERVER` | Path to the local vLLM executable used to serve ERNIE-VL |
+   | `SVG_LAB_ERNIE_WEIGHTS` | Path to ERNIE-VL weights |
+   | `SVG_LAB_MODEL_SCRIPT` | Path to the Unlimited-SVG inference script (`infer_hf.py`) |
+   | `SVG_LAB_OMNISVG_ROOT` | Root of an optional OmniSVG installation |
+   | `SVG_LAB_PORT` | Server port (default 8765) |
+   | `QWEN_LLAMA_ROOT` | llama.cpp root containing `models\qwen4-35b-a3b` and `bin-q4\llama-server.exe` |
+
+4. Start the server from WSL:
+
+   ```bash
+   bash start-server.sh
+   ```
+
+   It launches uvicorn on `http://127.0.0.1:8765` and waits until
+   `/api/health` responds. Stop it with `bash stop-server.sh`.
+
+## Quick start
+
+1. Open `http://127.0.0.1:8765/` in a browser (the UI is in Spanish).
+2. Upload an image (or paste one with Ctrl+V) and choose an engine.
+3. Review the proposed regions, check the ones you want regenerated, and pick
+   an engine per region if needed.
+4. Generate, compare the result with the original (similarity score), and use
+   the region editor to fix leftovers.
+5. Download the SVG.
+
+## Engines
+
+| Engine | Local / network | When to use |
+|---|---|---|
+| Local automático (Unlimited-SVG → vtracer fallback) | Local | Default; complex or gradient artwork |
+| Qwen4 (llama.cpp GGUF) | Local | Region planning (director of the hybrid pipeline) |
+| Potrace | Local | Flat-ink regions (≤4 flat colors); suggested automatically |
+| vtracer | Local | Fallback when the model returns an invalid/empty SVG |
+| ERNIE-VL (local vLLM) | Local | Optional secondary vision model |
+| OmniSVG | Local | Optional extra engine, if installed |
+| Codex CLI | Network (requires login) | Only if you explicitly select it |
+| OpenAI API | Network (requires `OPENAI_API_KEY`) | Only if you explicitly select it |
+
+## API (brief)
+
+- `POST /api/jobs` — create a job. Key fields: `file`, `engine`, `transparent`,
+  `background`, `exact_regions`, `approved_regions`, `region_source_id`,
+  `keep_region_indices`, `region_retry_engine`, `region_retry_engines`
+  (per-region engine map for retries).
+- `GET /api/jobs/{id}` — job status, region results, similarity score, and
+  `mask_quality` metrics.
+- `GET /api/health` — health check.
+
+## Testing
+
+From the repository (inside WSL):
+
+```bash
+python tools/test_hybrid_masks.py -v        # mask regression suite
+python tools/test_engine_hint_cases.py      # per-region engine hint cases
+python tools/benchmark_masks.py --hybrid    # frozen benchmark, no inference
+python tools/report_results.py              # aggregate historical job results
+```
+
+Measured results are documented in [EVALUACION.md](EVALUACION.md) (Spanish).
+
+## Privacy and offline operation
+
+- The server listens only on `127.0.0.1`.
+- The server starts with `HF_HUB_OFFLINE=1`, `TRANSFORMERS_OFFLINE=1`, and
+  `HF_HUB_DISABLE_TELEMETRY=1`.
+- Job data, outputs, and logs stay in `data/`, `outputs/`, and `logs/`, all
+  gitignored.
+- No credentials or API keys are stored in the code. Network engines require
+  your own explicit configuration.
+
+## Project documents
+
+- [README.es.md](README.es.md) — Spanish version
+- [RESEARCH.md](RESEARCH.md) — design decisions and rationale
+- [ROADMAP.md](ROADMAP.md) — planned and done work
+- [CHANGELOG.md](CHANGELOG.md) — release history
+- [CONTRIBUTING.md](CONTRIBUTING.md) — how to contribute
+- [EVALUACION.md](EVALUACION.md) — measured evaluation results
+- [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) — third-party components and licenses
+
+## License
+
+The original code of this project is distributed under the MIT license
+(see [LICENSE](LICENSE)). A formal audit of third-party components and model
+weights is still pending; see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)
+for the current verification status of each component.
