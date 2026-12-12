@@ -4,6 +4,15 @@ outputs/
 logs/
 *.log
 server.pid
+SVG LAB.7z
+*.zip
+*.7z
+.env
+.env.*
+!.env.example
+models/
+optional/
+upstream/
 
 # Python
 __pycache__/

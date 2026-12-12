@@ -6,15 +6,16 @@ labels: enhancement
 assignees: ""
 ---
 
-## Caso de uso
+## Use case / Caso de uso
 
-¿Qué problema resuelve esta mejora? Describe el escenario real de uso.
+What problem does this solve? Describe the real use case. / ¿Qué problema
+resuelve? Describe el caso de uso real.
 
-## Propuesta
+## Proposal / Propuesta
 
-Describe la funcionalidad o mejora que propones.
+Describe the feature or improvement. / Describe la funcionalidad o mejora.
 
-## Si propones un modelo o motor nuevo
+## If proposing a model or engine / Si propones un modelo o motor
 
 - ¿Qué mejora objetiva y reproducible aporta frente al pipeline Qwen4 +
   OpenCV actual? (criterio del proyecto, ver RESEARCH.md)

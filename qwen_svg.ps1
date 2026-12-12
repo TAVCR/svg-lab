@@ -1,6 +1,6 @@
 param([string]$RequestPath, [string]$ResponsePath, [string]$LlamaRoot = $env:QWEN_LLAMA_ROOT)
 $ErrorActionPreference = 'Stop'
-if ([string]::IsNullOrWhiteSpace($LlamaRoot)) { $LlamaRoot = 'K:\LOCAL IA MODELS\LLAMA-CPP' }
+if ([string]::IsNullOrWhiteSpace($LlamaRoot)) { $LlamaRoot = Join-Path $PSScriptRoot 'models\llama.cpp' }
 $root = $LlamaRoot
 $model = Join-Path $root 'models\qwen4-35b-a3b'
 $exe = Join-Path $root 'bin-q4\llama-server.exe'

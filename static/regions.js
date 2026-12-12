@@ -1,3 +1,4 @@
+const MAX_EDITABLE_REGIONS = 48;
 const regionElement = id => document.getElementById(id);
 const regionSvg = (tag, attrs) => {
   const node = document.createElementNS('http://www.w3.org/2000/svg', tag);
@@ -110,7 +111,9 @@ function openRegionEditor({source, regions: initial, locked = [], exact, message
       stroke:'#166138', 'stroke-dasharray':'5 4', 'stroke-width':2,
       'vector-effect':'non-scaling-stroke', 'pointer-events':'none',
     })));
-    regions.forEach((region,index) => {
+    regions.map((region,index) => ({region,index}))
+      .sort((a,b) => Number(a.index === selected) - Number(b.index === selected))
+      .forEach(({region,index}) => {
       const outline = regionOutline(region);
       overlay.append(regionSvg('polygon', {
         points: toPoints(outline), 'data-region': index,
@@ -153,16 +156,16 @@ function openRegionEditor({source, regions: initial, locked = [], exact, message
     }
     if (!refresh) return;
     regionElement('regionCount').textContent = regions.length+' regiones editables'+(locked.length ? ' · '+locked.length+' aprobadas y bloqueadas' : '')+(exact ? ' de '+exact+' solicitadas' : '');
-    const atLimit = regions.length + locked.length >= 12;
+    const atLimit = regions.length + locked.length >= MAX_EDITABLE_REGIONS;
     for (const button of addButtons) {
       button.disabled = atLimit;
       button.setAttribute('aria-pressed', String(button.dataset.regionShape === tool.value));
     }
     const help = atLimit && ['rectangle','ellipse','polygon'].includes(tool.value)
-      ? 'Has alcanzado el máximo de 12 regiones. Puedes ajustar o eliminar una existente.'
+      ? 'Has alcanzado el máximo de 48 regiones. Puedes ajustar o eliminar una existente.'
       : instructions[tool.value];
     regionElement('regionHelp').textContent = [editorMessage, help].filter(Boolean).join(' ');
-    regionElement('regionComplete').disabled = draft.length < 3 || tool.value !== 'polygon' || regions.length + locked.length >= 12;
+    regionElement('regionComplete').disabled = draft.length < 3 || tool.value !== 'polygon' || regions.length + locked.length >= MAX_EDITABLE_REGIONS;
     regionElement('regionApply').disabled = !regions.length;
     regionElement('regionSaveOnly').disabled = !regions.length;
     regionElement('regionUndo').disabled = !history.length && !draft.length;
@@ -184,8 +187,16 @@ function openRegionEditor({source, regions: initial, locked = [], exact, message
       if (reference.naturalWidth) thumbnail.style.aspectRatio=(width*reference.naturalWidth)/(height*reference.naturalHeight);
       thumbnail.setAttribute('preserveAspectRatio','none');
       button.append(thumbnail,'Región '+(index+1)+' · '+({rectangle:'Rectángulo',ellipse:'Elipse',polygon:'Polígono'})[region.shape]);
-      button.onclick = () => { selected=index; vertex=0; draw(); };
-      return button;
+      button.onclick = () => { selected=index; vertex=0; tool.value='edit'; draw(); };
+      const item = document.createElement('span');
+      item.className = 'region-list-item';
+      const remove = document.createElement('button');
+      remove.type = 'button';
+      remove.textContent = 'Eliminar';
+      remove.setAttribute('aria-label', 'Eliminar máscara ' + (index+1));
+      remove.onclick = () => removeRegion(index);
+      item.append(button, remove);
+      return item;
     }));
     const points = regions[selected]?.points || [];
     vertex = Math.min(vertex,Math.max(0,points.length-1));
@@ -208,7 +219,7 @@ function openRegionEditor({source, regions: initial, locked = [], exact, message
   }
 
   function add(shape, points) {
-    if (regions.length + locked.length >= 12 || points.length > 100) return;
+    if (regions.length + locked.length >= MAX_EDITABLE_REGIONS || points.length > 100) return;
     remember();
     regions.push({shape,points,id:newRegionId(),margin:DEFAULT_MARGIN});
     selected=regions.length-1;
@@ -292,7 +303,7 @@ function openRegionEditor({source, regions: initial, locked = [], exact, message
     active=null;
     draft=[];
     const end=locate(event);
-    if (moved && tool.value === 'cut' && selected >= 0 && regions.length + locked.length < 12) {
+    if (moved && tool.value === 'cut' && selected >= 0 && regions.length + locked.length < MAX_EDITABLE_REGIONS) {
       const parts=splitRegion(regionOutline(regions[selected]),start,end);
       if (parts.every(points=>points.length>=3 && points.length<=100)) {
         const margin=regions[selected].margin;
@@ -307,9 +318,21 @@ function openRegionEditor({source, regions: initial, locked = [], exact, message
   tool.onchange = () => { draft=[]; draw(); };
   for (const button of addButtons) {
     button.onclick = () => {
-      tool.value = button.dataset.regionShape;
-      draft = [];
-      draw();
+      const shape = button.dataset.regionShape;
+      if (!['rectangle','ellipse','polygon'].includes(shape)) {
+        tool.value = shape;
+        draft = [];
+        draw();
+        return;
+      }
+      const {width,height} = overlay.getBoundingClientRect();
+      if (!width || !height) return;
+      const size = Math.min(60,width*.3,height*.3);
+      const halfWidth = size/(2*width);
+      const halfHeight = size/(2*height);
+      add(shape === 'ellipse' ? 'ellipse' : 'rectangle', [
+        [.5-halfWidth,.5-halfHeight], [.5+halfWidth,.5+halfHeight],
+      ]);
     };
   }
   pointSelect.onchange = () => { vertex=Number(pointSelect.value); draw(); };
@@ -322,7 +345,7 @@ function openRegionEditor({source, regions: initial, locked = [], exact, message
     if (!region || region.shape === 'polygon') return;
     remember();
     const outline = regionOutline(region);
-    regions[selected] = {shape:'polygon', points:region.shape === 'ellipse' ? outline.filter((_,i) => i%2===0) : outline};
+    regions[selected] = {...region, shape:'polygon', points:region.shape === 'ellipse' ? outline.filter((_,i) => i%2===0) : outline};
     tool.value = 'edit';
     vertex = 0;
     draw();
@@ -333,7 +356,16 @@ function openRegionEditor({source, regions: initial, locked = [], exact, message
   };
   regionElement('regionRemovePoint').onclick = () => { remember(); regions[selected].points.splice(vertex,1); draw(); };
   regionElement('regionComplete').onclick = () => add('polygon',draft);
-  regionElement('regionDelete').onclick = () => { remember(); regions.splice(selected,1); selected=Math.min(selected,regions.length-1); draw(); };
+  function removeRegion(index) {
+    if (!regions[index]) return;
+    remember();
+    regions.splice(index,1);
+    if (selected > index) selected--;
+    selected = Math.min(selected,regions.length-1);
+    vertex = 0;
+    draw();
+  }
+  regionElement('regionDelete').onclick = () => removeRegion(selected);
   regionElement('regionUndo').onclick = undo;
   regionElement('regionRedo').onclick = redo;
   const rememberMarginGesture = () => { if (!marginSnapshot) marginSnapshot={regions:structuredClone(regions),selected}; };
@@ -431,14 +463,20 @@ function openRegionEditor({source, regions: initial, locked = [], exact, message
     draw();
   };
   snapInkButton.onclick=snapToInk;
-  dialog.addEventListener('keydown',event=>{
+  dialog.onkeydown = event => {
+    if (event.key === 'Delete') {
+      event.preventDefault();
+      if (!event.repeat) removeRegion(selected);
+      return;
+    }
+
     if(['INPUT','SELECT','TEXTAREA'].includes(event.target.tagName))return;
     if((event.ctrlKey||event.metaKey)&&event.key.toLowerCase()==='z'){event.preventDefault();event.shiftKey?redo():undo();return;}
     if((event.ctrlKey||event.metaKey)&&event.key.toLowerCase()==='y'){event.preventDefault();redo();return;}
     if(event.code==='Space'&&!(event.target instanceof HTMLButtonElement)){event.preventDefault();spaceHeld=true;return;}
     const region=regions[selected];
     if(!region)return;
-    if(event.key==='Delete'||event.key==='Backspace'){
+    if(event.key==='Backspace'){
       if(region.shape==='polygon'&&region.points.length>3){
         event.preventDefault();
         remember();
@@ -462,15 +500,22 @@ function openRegionEditor({source, regions: initial, locked = [], exact, message
       region.points=region.points.map(([x,y])=>[clamp(x+steps[0]*amount),clamp(y+steps[1]*amount)]);
     }
     draw(false);
-  });
+  };
   dialog.addEventListener('keyup',event=>{if(event.code==='Space')spaceHeld=false;});
-  overlay.addEventListener('wheel',event=>{
+  const scroller = overlay.closest('.region-scroll');
+  const zoomCanvas = regionElement('regionCanvas');
+  const zoom = regionElement('regionZoom');
+  scroller.onwheel = event => {
+    if (!event.ctrlKey || !event.deltaY) return;
     event.preventDefault();
-    const zoom=regionElement('regionZoom');
-    zoom.value=String(Math.min(600,Math.max(100,+zoom.value-Math.sign(event.deltaY)*20)));
-    regionElement('regionCanvas').style.width=zoom.value+'%';
+    const before = zoomCanvas.getBoundingClientRect();
+    zoom.value = String(Math.min(+zoom.max, Math.max(+zoom.min, +zoom.value - Math.sign(event.deltaY)*20)));
+    zoomCanvas.style.width = zoom.value + '%';
+    const after = zoomCanvas.getBoundingClientRect();
+    scroller.scrollLeft += after.left + (event.clientX-before.left)*after.width/before.width - event.clientX;
+    scroller.scrollTop += after.top + (event.clientY-before.top)*after.height/before.height - event.clientY;
     draw(false);
-  },{passive:false});
+  };
   reference.onload = () => {
     const canvas=document.createElement('canvas');
     canvas.width=96; canvas.height=Math.max(1,Math.round(96*reference.naturalHeight/reference.naturalWidth));
@@ -489,8 +534,8 @@ function openRegionEditor({source, regions: initial, locked = [], exact, message
   saveOnly.hidden = !onSave;
   saveOnly.onclick = onSave ? () => { dialog.close(); onSave(regions); } : null;
   regionElement('regionApply').onclick = () => { dialog.close(); onApply(regions); };
-  regionElement('regionSkip').onclick = () => { dialog.close(); onSkip(); };
-  dialog.oncancel = event => { event.preventDefault(); dialog.close(); onSkip(); };
+  regionElement('regionSkip').onclick = () => { dialog.close(); onSkip(regions); };
+  dialog.oncancel = event => { event.preventDefault(); dialog.close(); onSkip(regions); };
   draw();
   dialog.showModal();
   draw(false);

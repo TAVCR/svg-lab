@@ -1,76 +1,55 @@
-# CONTRIBUTING — cómo contribuir a SVG LAB
+# Contributing / Contribuir
 
-Gracias por tu interés. Este documento explica cómo montar el entorno de
-desarrollo, las reglas del repositorio y el estilo esperado.
+Thanks for helping improve SVG LAB. Contributions are welcome in English or
+Spanish. / Gracias por ayudar a mejorar SVG LAB. Se aceptan aportes en inglés
+o español.
 
-## Entorno de desarrollo
+## Development setup / Entorno de desarrollo
 
-- El servidor web corre dentro de WSL2 (Ubuntu). Necesitas un entorno virtual
-  de Python con FastAPI, uvicorn, OpenCV, Pillow, NumPy y CairoSVG.
-- Configura las rutas con las variables `SVG_LAB_*` y `QWEN_LLAMA_ROOT` (ver
-  la tabla en [README.es.md](README.es.md)). Los valores por defecto de los
-  scripts apuntan a la máquina de desarrollo original; sobresríbelos en tu
-  equipo.
-- Los pesos de los modelos no están en el repositorio y no deben subirse (ver
-  reglas abajo).
-- Inicia el servidor con `bash start-server.sh` y comprueba
-  `http://127.0.0.1:8765/api/health`.
+- Follow the setup in [README.md](README.md) or
+  [README.es.md](README.es.md). / Sigue los pasos de
+  [README.es.md](README.es.md) o [README.md](README.md).
+- Install server dependencies with `python -m pip install -r requirements.txt`.
+  Model weights and runtimes are separate and must stay outside Git. / Instala
+  dependencias con `python -m pip install -r requirements.txt`. Los pesos y
+  runtimes se instalan por separado y deben quedar fuera de Git.
+- Configure machine-specific paths through `SVG_LAB_*` and
+  `QWEN_LLAMA_ROOT`; never commit personal paths, credentials, user images, job
+  outputs, logs, or model weights. / Configura rutas propias del equipo con
+  `SVG_LAB_*` y `QWEN_LLAMA_ROOT`; no publiques rutas personales, credenciales,
+  imágenes, resultados, logs ni pesos.
 
-## Pruebas
+## Before opening a PR / Antes de abrir un PR
 
-Antes de enviar cambios, ejecuta la suite completa desde WSL:
+Run the relevant checks and report their results. At minimum, validate changed
+Python and JavaScript syntax. For mask or pipeline changes, run the applicable
+commands in the README and `EVALUACION.md`. / Ejecuta las comprobaciones
+pertinentes e informa los resultados. Como mínimo, valida la sintaxis de Python
+y JavaScript modificados. Para cambios en máscaras o el pipeline, ejecuta los
+comandos aplicables del README y `EVALUACION.md`.
 
-```bash
-python tools/test_hybrid_masks.py -v
-python tools/test_engine_hint_cases.py
-python tools/benchmark_masks.py --hybrid
-python tools/report_results.py
-```
+Use a focused branch and pull request. Explain what changed, how it was
+verified, and any known limitations. / Usa una rama y un pull request
+específicos. Explica qué cambió, cómo lo verificaste y qué límites conoces.
 
-Valida sintaxis de los archivos modificados (`py_compile` para Python,
-`node --check` para JavaScript) y reinicia el servidor para probar cambios en
-runtime.
+## Project guidelines / Reglas del proyecto
 
-## Reglas del repositorio
+1. Keep large model assets out of Git. / No incluyas modelos grandes en Git.
+2. Do not add telemetry or upload images without an explicit user action. /
+   No añadas telemetría ni subas imágenes sin una acción explícita del usuario.
+3. Keep local model paths configurable; do not hardcode developer machine
+   paths. / Mantén configurables las rutas de modelos locales; no fijes rutas
+   del equipo de desarrollo.
+4. Preserve the original image and user-approved regions during retries. /
+   Conserva la imagen original y las regiones aprobadas durante los reintentos.
+5. Keep `README.md` and `README.es.md` aligned when documenting behavior. /
+   Mantén `README.md` y `README.es.md` alineados al documentar cambios.
 
-1. **Ningún peso de modelos en git.** Los archivos grandes (`data/`,
-   `outputs/`, `logs/`, cachés de Hugging Face, GGUF, safetensors) están
-   excluidos por `.gitignore`. No fuerces su inclusión.
-2. **No tocar `static/regions.js` sin necesidad.** Es el editor manual de
-   regiones y está sensitivo a regresiones; cualquier cambio debe justificarse
-   y probarse en la interfaz.
-3. **Commits locales.** Este repositorio se trabaja con commits locales; no se
-   hace push a ningún remoto sin autorización explícita del responsable.
-4. **No añadir rutas personales** en el código. Las rutas se configuran con
-   variables de entorno (`SVG_LAB_*`, `QWEN_LLAMA_ROOT`); los valores por
-   defecto deben marcarse como específicos de la máquina de desarrollo.
-5. **Sin telemetría.** No introducir llamadas de red salvo motores que el
-   usuario seleccione explícitamente.
+## Issues / Reportes
 
-## Estilo
-
-- La interfaz de usuario y la documentación interna se escriben en español
-  neutro.
-- El README principal (`README.md`) se mantiene en inglés; su versión en
-  español es `README.es.md`. Mantén ambos sincronizados al cambiar
-  comportamiento documentado.
-- Tono sobrio: sin emojis, sin exageraciones de marketing, sin cifras
-  inventadas. Los resultados se reportan solo si están medidos; lo estimado se
-  marca como estimado.
-- Los cambios de comportamiento que afecten a resultados medidos deben
-  reflejarse en `EVALUACION.md` y `CHANGELOG.md`.
-
-## Reportar bugs
-
-Usa la plantilla de issue `bug_report` (en `.github/ISSUE_TEMPLATE/`). Incluye:
-
-- Descripción clara del problema.
-- Pasos para reproducirlo.
-- Entorno: sistema operativo, GPU, VRAM libre, versiones de Python/llama.cpp.
-- Logs relevantes (`logs/server.log`, `qwen.stderr.log` si aplica).
-
-## Sugerir mejoras
-
-Usa la plantilla `feature_request`. Explica el caso de uso y, si propones un
-modelo nuevo, la mejora objetiva y reproducible que aporta frente al pipeline
-actual (criterio del proyecto, ver [RESEARCH.md](RESEARCH.md)).
+Use the issue templates and include reproducible steps, OS, GPU/VRAM, Python,
+llama.cpp version, selected engine, and relevant sanitized logs. Do not attach
+private artwork or credentials. / Usa las plantillas e incluye pasos
+reproducibles, sistema operativo, GPU/VRAM, Python, versión de llama.cpp, motor
+seleccionado y logs relevantes sin datos sensibles. No adjuntes arte privado ni
+credenciales.

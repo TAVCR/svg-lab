@@ -6,6 +6,8 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageOps
 
 
+MAX_REGIONS = 48
+
 def _raster(region, size):
     w,h=size
     points=[(round(x*(w-1)),round(y*(h-1))) for x,y in region['points']]
@@ -63,6 +65,31 @@ def _owners(labels, stats, boxes, exact):
     return [[i for i in ids if owner[i-1]==j] for j in sorted(set(owner))]
 
 
+def _split_at_clear_gaps(groups, stats, requested):
+    """Increase the count without splitting connected ink or isolating specks."""
+    groups = list(groups)
+    minimum = max(4, int(stats[1:, 4].sum() * .0002))
+    while len(groups) < requested:
+        best = None
+        for index, group in enumerate(groups):
+            for axis in (0, 1):
+                ordered = sorted(group, key=lambda component: stats[component, axis])
+                end = 0
+                for split, component in enumerate(ordered[:-1], 1):
+                    end = max(end, stats[component, axis] + stats[component, axis+2])
+                    gap = stats[ordered[split], axis] - end
+                    if gap <= 0 or (best and gap <= best[0]):
+                        continue
+                    left, right = ordered[:split], ordered[split:]
+                    if min(max(stats[left, 4]), max(stats[right, 4])) >= minimum:
+                        best = (gap, index, left, right)
+        if best is None:
+            break
+        _, index, left, right = best
+        groups[index:index+1] = [left, right]
+    return groups
+
+
 def refine(source, baseline, boxes, exact=0):
     start=time.perf_counter()
     qa={'retries':0}
@@ -72,6 +99,8 @@ def refine(source, baseline, boxes, exact=0):
             qa['message']='Se conserva la propuesta inicial. Revisa los límites en el editor.'
         else:
             qa['message']=f"OpenCV ajustó {len(regions)} regiones. Cobertura estimada de tinta: {qa['coverage']:.1%}."
+        if exact and len(regions) != exact:
+            qa["message"] += f" Se obtuvieron {len(regions)} de {exact} regiones. Ajusta la división en el editor."
         return regions,qa
 
     with Image.open(source) as raw:
@@ -97,7 +126,21 @@ def refine(source, baseline, boxes, exact=0):
     boxes=np.rint(np.array(boxes)*[w/orig_w,h/orig_h,w/orig_w,h/orig_h]).astype(int)
     boxes=np.clip(boxes,[0,0,0,0],[w,h,w,h])
     groups=_owners(labels,stats,boxes,exact)
-    if not 1<=len(groups)<=12 or (exact and abs(len(groups)-exact)>abs(len(baseline)-exact)):
+    if len(groups)==1 and exact!=1:
+        # Recover separate visible shapes when the semantic proposal spans the logo.
+        substantial=[i for i in range(1,count) if stats[i,4]>=max(4,ink.sum()*.0002)]
+        if (2<=len(substantial)<=MAX_REGIONS and (not exact or len(substantial)<=exact)
+                and max(stats[substantial,4])<ink.sum()*.75):
+            groups=[[i] for i in substantial]
+            for i in set(range(1,count))-set(substantial):
+                x,y,wc,hc,_=stats[i]
+                nearest=min(range(len(groups)),key=lambda j: np.linalg.norm(
+                    stats[groups[j][0],:2]+stats[groups[j][0],2:4]/2-[x+wc/2,y+hc/2]))
+                groups[nearest].append(i)
+
+    if exact and len(groups)<exact:
+        groups = _split_at_clear_gaps(groups, stats, exact)
+    if not 1<=len(groups)<=MAX_REGIONS or (exact and abs(len(groups)-exact)>abs(len(baseline)-exact)):
         return finish(baseline,'semantic_count')
     regions=[]; scores=[]
     for group in groups:

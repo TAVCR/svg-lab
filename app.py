@@ -7,6 +7,7 @@ import os
 import re
 import socket
 import subprocess
+import sys
 import threading
 import time
 import uuid
@@ -28,14 +29,14 @@ STATIC_DIR = APP_ROOT / "static"
 JOBS_DIR = APP_ROOT / "data" / "jobs"
 JOBS_DIR.mkdir(parents=True, exist_ok=True)
 
-PYTHON = Path(os.environ.get("SVG_LAB_PYTHON", "/root/unlimited-svg/.venv-svg-hf/bin/python"))
+PYTHON = Path(os.environ.get("SVG_LAB_PYTHON", sys.executable))
 POTRACE_HOME = APP_ROOT / "tools" / "potrace"
-VTRACER_PYTHON = Path(os.environ.get("SVG_LAB_VTRACER_PYTHON", "/root/unlimited-svg/.venv-vtracer/bin/python"))
-ERNIE_SERVER = Path(os.environ.get("SVG_LAB_ERNIE_SERVER", "/root/.venv-svg-ernie/bin/vllm"))
-ERNIE_WEIGHTS = Path(os.environ.get("SVG_LAB_ERNIE_WEIGHTS", "/mnt/k/LOCAL IA MODELS/ERNIE-VL/awq4"))
+VTRACER_PYTHON = Path(os.environ.get("SVG_LAB_VTRACER_PYTHON", sys.executable))
+ERNIE_SERVER = Path(os.environ.get("SVG_LAB_ERNIE_SERVER", "vllm"))
+ERNIE_WEIGHTS = Path(os.environ.get("SVG_LAB_ERNIE_WEIGHTS", APP_ROOT / "models" / "ernie-vl"))
 CODEX_BRIDGE = APP_ROOT / "codex_svg.ps1"
-MODEL_SCRIPT = Path(os.environ.get("SVG_LAB_MODEL_SCRIPT", "/root/unlimited-svg/upstream/infer_hf.py"))
-HF_HOME = Path(os.environ.get("SVG_LAB_HF_HOME", "/mnt/k/LOCAL IA MODELS/Unlimited-SVG/huggingface"))
+MODEL_SCRIPT = Path(os.environ.get("SVG_LAB_MODEL_SCRIPT", APP_ROOT / "upstream" / "infer_hf.py"))
+HF_HOME = Path(os.environ.get("SVG_LAB_HF_HOME", Path.home() / ".cache" / "huggingface"))
 MODEL_SNAPSHOT = HF_HOME / "hub" / "models--baidu--Unlimited-SVG" / "snapshots"
 MAX_UPLOAD_BYTES = 25 * 1024 * 1024
 MAX_IMAGE_PIXELS = 30_000_000
@@ -433,8 +434,8 @@ def _prepare_small_ink_logo(source: Path, target: Path) -> Path:
     return target
 
 
-OMNISVG_ROOT = Path(os.environ.get("SVG_LAB_OMNISVG_ROOT", "/mnt/k/LOCAL IA MODELS/OmniSVG"))
-OMNISVG_PYTHON = Path("/root/.venv-omnisvg/bin/python")
+OMNISVG_ROOT = Path(os.environ.get("SVG_LAB_OMNISVG_ROOT", APP_ROOT / "optional" / "OmniSVG"))
+OMNISVG_PYTHON = Path(os.environ.get("SVG_LAB_OMNISVG_PYTHON", sys.executable))
 
 
 def _validate_omnisvg_preview(preview: Path) -> None:
@@ -2415,6 +2416,7 @@ async def create_job(
     fit_tries: int = Form(3, ge=1, le=5),
     fit_confirm: bool = Form(False),
     fit_manual: bool = Form(False),
+    details: list[UploadFile] | None = File(None),
     segmentation_intent: str = Form("", max_length=600),
     approved_regions: str = Form(""),
     region_source_id: str = Form(""),
@@ -2522,6 +2524,24 @@ async def create_job(
                     raise ValueError
         except (TypeError, KeyError, ValueError):
             raise HTTPException(400, "La segmentación aprobada contiene regiones inválidas.") from None
+    supplements=[]
+    if details:
+        if engine!='decompose' or len(details)>6:
+            raise HTTPException(400,'Admite hasta seis referencias en Descomposición local.')
+        total=0
+        for detail in details:
+            data=await detail.read(MAX_UPLOAD_BYTES+1)
+            total+=len(data)
+            if len(data)>MAX_UPLOAD_BYTES or total>2*MAX_UPLOAD_BYTES:
+                raise HTTPException(413,'Máximo 25 MB por referencia y 50 MB en conjunto.')
+            try:
+                with Image.open(io.BytesIO(data)) as probe:
+                    if probe.format not in ('PNG','JPEG','WEBP','BMP','TIFF') or probe.width*probe.height>MAX_IMAGE_PIXELS or max(probe.size)>8192:
+                        raise ValueError()
+                    probe.verify()
+            except Exception as exc:
+                raise HTTPException(400,'Referencia adicional inválida o demasiado grande.') from exc
+            supplements.append((Path(detail.filename or 'detalle').name,data))
     content = await file.read(MAX_UPLOAD_BYTES + 1)
     if not content:
         raise HTTPException(400, "Elige una imagen antes de generar.")
@@ -2599,6 +2619,11 @@ async def create_job(
         suffix = Path(safe_name).suffix.lower() if Path(safe_name).suffix.lower() in {".png", ".jpg", ".jpeg", ".webp", ".bmp", ".tif", ".tiff"} else ".png"
         input_path = folder / f"source{suffix}"
         input_path.write_bytes(content)
+        detail_paths=[]
+        for idx,(name,payload) in enumerate(supplements):
+            detail_path=folder/f'reference-{idx}.img'
+            detail_path.write_bytes(payload)
+            detail_paths.append((name,detail_path))
         prefixes = {"decompose":"Local", "font-fit":"Tipografia", "baidu-qwen": "Baidu-por-partes", "omnisvg": "OmniSVG", "baidu-direct": "Baidu", "curve-inks": "Potrace", "vtracer": "VTracer", "qwen": "Qwen4"}
         prefix = prefixes.get(engine)
         if engine == "codex":
@@ -2616,6 +2641,7 @@ async def create_job(
             "rejected_engines": rejected_engines[:256].split(","),
             "allow_original": allow_original,
             "directed": directed,
+            "details": detail_paths,
             "fit_options": dict(font_threshold=font_threshold, threshold=fit_threshold, tries=fit_tries, confirm=fit_confirm, manual=fit_manual),
             "max_regions": max_regions,
             "exact_regions": exact_regions,

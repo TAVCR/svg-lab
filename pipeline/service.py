@@ -22,7 +22,8 @@ def request(job, payload):
 
 def process(app,job_id,raw):
     job=app.JOBS[job_id]
-    size,parts=decompose(job['input'])
+    from .planner import plan_image
+    size,parts=(plan_image(job['input'],job['folder'],app._ask_qwen) if job['engine_requested']=='decompose' else decompose(job['input']))
     options=job['fit_options']
     single=job['engine_requested']=='font-fit'
     if single:
@@ -51,6 +52,8 @@ def process(app,job_id,raw):
         choose(app._ask_qwen,*args)
     root,reports=run(app,job_id,parts,size,job['folder'],options,director,
                      approval if options['manual'] else None)
+    from .details import enrich
+    enrich(app,job_id,parts,root,reports,job)
     job['parts_report']=reports
     job['failed_region_indices']=[r['id'] for r in reports if r['score']<0]
     ET.ElementTree(root).write(raw,encoding='utf-8')

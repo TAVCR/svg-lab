@@ -5,6 +5,9 @@ planning, per-region approval, and a manual vector editor.
 
 Spanish version: [README.es.md](README.es.md)
 
+The web interface is available in English and Spanish. Use the EN / ES
+control in the top-right corner; the choice is saved in this browser.
+
 ## What it does
 
 SVG LAB takes a raster image (PNG, JPG, etc.) and produces an editable SVG:
@@ -32,8 +35,8 @@ you explicitly select them.
 - Windows with WSL2 (Ubuntu) — the web server runs inside WSL.
 - NVIDIA GPU. Unlimited-SVG requires at least 8 GB of free VRAM (the app
   checks this before starting a job and refuses to load the model otherwise).
-- A Python virtual environment inside WSL with FastAPI, uvicorn, OpenCV,
-  Pillow, NumPy, and CairoSVG installed.
+- Python 3.10+ and the packages in `requirements.txt` (WSL is the tested
+  server environment).
 - llama.cpp for Windows to run Qwen4 (GGUF) on the Windows side.
 - Optional: a local vLLM server for ERNIE-VL; OmniSVG for an extra engine.
 
@@ -52,9 +55,8 @@ yourself (see below).
    - Optional: **ERNIE-VL** AWQ weights served by a local vLLM instance
      (license pending verification — see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)).
 
-3. Configure paths with environment variables. The defaults baked into the
-   scripts point to the original development machine and will not work on
-   yours; override them:
+3. Configure paths with environment variables when the default model/cache
+   locations do not fit your setup:
 
    | Variable | Purpose |
    |---|---|
@@ -77,9 +79,14 @@ yourself (see below).
    It launches uvicorn on `http://127.0.0.1:8765` and waits until
    `/api/health` responds. Stop it with `bash stop-server.sh`.
 
+   Install the web server dependencies first with `python3 -m pip install -r
+   requirements.txt`. The large model weights and model-specific runtimes are
+   installed separately and are never downloaded automatically by SVG LAB.
+
 ## Quick start
 
-1. Open `http://127.0.0.1:8765/` in a browser (the UI is in Spanish).
+1. Open `http://127.0.0.1:8765/` in a browser and choose English or Spanish
+   with the language control in the top bar.
 2. Upload an image (or paste one with Ctrl+V) and choose an engine.
 3. Review the proposed regions, check the ones you want regenerated, and pick
    an engine per region if needed.

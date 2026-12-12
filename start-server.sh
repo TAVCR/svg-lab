@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 APP_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-PYTHON="${SVG_LAB_PYTHON:-/root/unlimited-svg/.venv-svg-hf/bin/python}"
+PYTHON="${SVG_LAB_PYTHON:-python3}"
 PORT="${SVG_LAB_PORT:-8765}"
 PID_FILE="$APP_DIR/server.pid"
 LOG_FILE="$APP_DIR/logs/server.log"
@@ -17,7 +17,7 @@ if [[ -s "$PID_FILE" ]] && kill -0 "$(cat "$PID_FILE")" 2>/dev/null; then
   SERVER_PID="$(cat "$PID_FILE")"
 else
   nohup env \
-    HF_HOME="${SVG_LAB_HF_HOME:-/mnt/k/LOCAL IA MODELS/Unlimited-SVG/huggingface}" \
+    HF_HOME="${SVG_LAB_HF_HOME:-$HOME/.cache/huggingface}" \
     HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 HF_HUB_DISABLE_TELEMETRY=1 \
     PYTHONUNBUFFERED=1 \
     "$PYTHON" -m uvicorn app:app --app-dir "$APP_DIR" --host 127.0.0.1 \

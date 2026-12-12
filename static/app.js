@@ -143,6 +143,8 @@ function setBusy(value) {
   byId('imagegenInstructions').disabled = value;
   byId('maskColor').disabled = value;
   fileInput.disabled = value;
+  byId('detailInput').disabled = value;
+  byId('detailList').querySelectorAll('button').forEach(button => button.disabled = value);
   pasteButton.disabled = value;
   byId('backgroundSelect').disabled = value;
   engineSelect.disabled = value;
@@ -185,8 +187,47 @@ function clearResult() {
   activeJobId = null;
 }
 
+const detailFiles = [];
+function renderDetails() {
+  const list = byId('detailList');
+  list.querySelectorAll('img').forEach(img => URL.revokeObjectURL(img.src));
+  list.replaceChildren();
+  detailFiles.forEach((detail, i) => {
+    const row = document.createElement('div');
+    row.className = 'detail-row';
+    const img = new Image();
+    img.alt = '';
+    img.src = URL.createObjectURL(detail);
+    const name = document.createElement('span');
+    name.textContent = detail.name;
+    const remove = document.createElement('button');
+    remove.type = 'button';
+    remove.textContent = 'Quitar';
+    remove.setAttribute('aria-label', 'Quitar ' + detail.name);
+    remove.onclick = () => {detailFiles.splice(i,1); renderDetails();};
+    row.append(img,name,remove);
+    list.append(row);
+  });
+}
+function resetDetails() {
+  detailFiles.length = 0;
+  renderDetails();
+}
+byId('detailInput').addEventListener('change', event => {
+  const added = Array.from(event.target.files);
+  event.target.value = '';
+  if (!file) return showError('Elige primero la imagen principal.');
+  const all = detailFiles.concat(added);
+  if (all.length > 6 || all.some(d => d.size > 25*1024*1024) ||
+      all.reduce((sum,d) => sum+d.size,0)>50*1024*1024)
+    return showError('Admite hasta seis detalles de 25 MB cada uno y 50 MB en total.');
+  detailFiles.push(...added);
+  renderDetails();
+});
+
 function clearFile() {
   if (isBusy) return;
+  resetDetails();
   file = null;
   feedbackKey = null;
   rejectedEngines = new Set();
@@ -218,6 +259,7 @@ async function chooseFile(nextFile) {
     return;
   }
   clearResult();
+  resetDetails();
   file = nextFile;
   savedRegionPlan = null;
   byId("regionPlanStatus").hidden = true;
@@ -431,7 +473,7 @@ function showCandidate(result) {
 const DIRECTED_ROUTES = [
   ['baidu-direct', 'Baidu · imagen completa'],
   ['baidu-qwen', 'Baidu por partes · segmentación local con Qwen4'],
-  ['decompose', 'Descomposición local · logo con texto'],
+  ['decompose', 'Descomposición local · ruta automática con Qwen'],
   ['font-fit', 'Tipografía local · una línea de texto'],
   ['curve-inks', 'Potrace local'],
   ['vtracer', 'VTracer local'],
@@ -514,6 +556,7 @@ async function submitDirected(engine, fields = {}) {
     form.set('fit_threshold', String(byId('fitThreshold').valueAsNumber / 100));
     form.set('fit_tries', byId('fitTries').value);
     form.set('fit_confirm', byId('fitConfirm').checked);
+    detailFiles.forEach(detail => form.append('details',detail,detail.name));
     form.set('fit_manual', byId('fitManual').checked);
   }
   form.append('exact_regions', byId('baiduExact').value);
@@ -1028,10 +1071,20 @@ function handleDirected(job) {
       return finishGeneration(run);
     }
     const card = run.currentCard;
+    for (const ref of result.parts_report?.[0]?.references || []) {
+      const summary = document.createElement('p');
+      summary.style.overflowWrap = 'anywhere';
+      summary.textContent = ref.name + (ref.region ? ' · Región ' + ref.region : '') +
+        ' · ' + ref.status + (ref.width ? ' · ' + ref.width + ' × ' + ref.height + ' px' : '');
+      card.card.append(summary);
+    }
     for (const part of result.parts_report || []) {
+      const roles = {art:'Ilustración', font:'Texto tipográfico', script:'Rotulación', flat:'Forma plana', mark:'Símbolo'};
+      const engineNames = {smooth:'Curvas de tinta plana', palette:'Trazado por paleta', registro: '® reconstruido', rotulo: 'Rótulo de alta precisión', tipografia: 'Tipografía local'};
       const line = document.createElement('p');
       const pct = value => Math.round(value * 100) + '%';
-      line.textContent = 'Región ' + (part.id+1) + ' · ' + (part.engine || 'Falló') +
+      line.textContent = 'Región ' + (part.id+1) + ' · ' + (part.role ? part.planner + ' · ' + roles[part.role] + ' (' + part.pieces + ') · ' : '') + (engineNames[part.engine] || part.engine || 'Falló') +
+        (part.inferred_symbol ? ' · Símbolo inferido a baja resolución, revisa el detalle' : '') +
         (part.engine === 'tipografia' ? ' · ' + part.font : '') +
         ' · ' + part.attempts.length + (part.attempts.length === 1 ? ' intento · ' : ' intentos · ') + part.seconds + ' s' +
         (part.engine ? ' · IoU ' + pct(part.iou) + ' · F1 ' + pct(part.f1) + ' · cobertura ' + pct(part.coverage) +

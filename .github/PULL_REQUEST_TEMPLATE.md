@@ -1,10 +1,12 @@
-## Qué cambia
+## What changed / Qué cambia
 
-Describe brevemente qué cambia este PR y por qué.
+Briefly describe what changed and why. / Describe brevemente qué cambia y por
+qué.
 
-## Cómo se probó
+## Verification / Cómo se probó
 
-Indica qué pruebas ejecutaste y con qué resultados:
+List the checks you ran and their results. / Indica las comprobaciones
+ejecutadas y sus resultados:
 
 - [ ] `python tools/test_hybrid_masks.py -v`
 - [ ] `python tools/test_engine_hint_cases.py`
@@ -13,9 +15,10 @@ Indica qué pruebas ejecutaste y con qué resultados:
 - [ ] Validación de sintaxis (`py_compile` / `node --check`)
 - [ ] Prueba en vivo con el servidor reiniciado (`/api/health` OK)
 
-Detalles de la prueba en vivo (caso usado, resultado observado):
+Live check details (case and result) / Detalles de prueba en vivo (caso y
+resultado):
 
-## Checklist
+## Checklist / Lista de verificación
 
 - [ ] Pruebas OK (o justificación de por qué no aplican)
 - [ ] Sin pesos de modelos en el diff (nada de GGUF, safetensors, cachés HF)

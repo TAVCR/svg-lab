@@ -6,21 +6,21 @@ labels: bug
 assignees: ""
 ---
 
-## Descripción
+## Description / Descripción
 
-Describe el problema con claridad.
+Describe the problem clearly. / Describe el problema con claridad.
 
-## Pasos para reproducir
+## Steps to reproduce / Pasos para reproducir
 
 1.
 2.
 3.
 
-Resultado esperado:
+Expected result / Resultado esperado:
 
-Resultado obtenido:
+Actual result / Resultado obtenido:
 
-## Entorno
+## Environment / Entorno
 
 - Sistema operativo (Windows / versión de WSL2 y distro):
 - GPU y VRAM libre (`nvidia-smi` si es posible):
@@ -28,7 +28,7 @@ Resultado obtenido:
 - llama.cpp (versión / ruta vía `QWEN_LLAMA_ROOT`):
 - Motor seleccionado en la UI:
 
-## Logs
+## Logs (remove personal data first / elimina datos personales)
 
 Pega los logs relevantes (o indica dónde están):
 

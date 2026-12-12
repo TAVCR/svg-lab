@@ -89,16 +89,16 @@ reinicio (antes del reinicio el proceso ejecutaba código anterior a la integrac
 
 ```bash
 # Máscaras (sin inferencia, usa data/jobs congelado):
-wsl /root/unlimited-svg/.venv-svg-hf/bin/python tools/benchmark_masks.py --hybrid
+wsl python3 tools/benchmark_masks.py --hybrid
 
 # Regresión de máscaras:
-wsl bash -c "cd '/mnt/k/LOCAL IA MODELS/SVG LAB/tools' && python test_hybrid_masks.py -v"
+wsl python3 tools/test_hybrid_masks.py -v
 
 # Sugeridor de motor por segmento:
-wsl /root/unlimited-svg/.venv-svg-hf/bin/python tools/test_engine_hint_cases.py
+wsl python3 tools/test_engine_hint_cases.py
 
 # Histórico de resultados:
-wsl /root/unlimited-svg/.venv-svg-hf/bin/python tools/report_results.py
+wsl python3 tools/report_results.py
 ```
 
 ## 7. Limitaciones conocidas

@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#e8eef0">
   <meta name="description" content="Convierte imágenes en SVG localmente con Unlimited-SVG.">
   <title>SVG LAB · Vectorización local</title>
-  <link rel="stylesheet" href="/static/styles.css?v=region-controls-16">
+  <link rel="stylesheet" href="/static/styles.css?v=region-controls-18">
 </head>
 <body>
   <header class="topbar">
@@ -22,6 +22,10 @@
     </a>
     <div class="system-status" id="systemStatus" aria-live="polite">
       <span class="status-dot is-checking"></span><span id="systemStatusText">Revisando el entorno</span>
+    </div>
+    <div class="language-switch" role="group" aria-label="Idioma / Language">
+      <button type="button" data-language="es" aria-pressed="true">ES</button>
+      <button type="button" data-language="en" aria-pressed="false">EN</button>
     </div>
   </header>
 
@@ -71,8 +75,14 @@
           <label><input type="checkbox" id="allEngines"> Seleccionar todos</label>
           <div id="engineChoices"></div>
           <div id="fitSettings" hidden>
-            <p class="field-help">Para un logo completo usa Descomposición local. Para una sola línea usa Tipografía local y confirma el texto detectado. Ambos trabajan directamente con la imagen.</p>
+            <p class="field-help">Qwen analiza el logo completo y agrupa elementos separados. La app traza los rótulos personalizados, busca fuentes locales para texto regular y procesa las ilustraciones a color. Para una sola línea usa Tipografía local y confirma el texto detectado. Ambos trabajan directamente con la imagen.</p>
             <div id="splitSettings">
+              <div class="detail-panel">
+                <label for="detailInput"><strong>Referencias adicionales (opcional)</strong></label>
+                <p class="field-help" id="detailHelp">Usa un recorte de mayor resolución por región. La app busca dónde encaja y conserva el original si hay dudas. Hasta 6 imágenes, 50 MB en total.</p>
+                <input id="detailInput" type="file" multiple accept="image/png,image/jpeg,image/webp,image/bmp,image/tiff" aria-describedby="detailHelp">
+                <div id="detailList" aria-live="polite"></div>
+              </div>
               <label><input id="fitConfirm" type="checkbox"> Revisar texto leído antes de generar</label>
               <label><input id="fitManual" type="checkbox"> Consultarme antes de cada reintento</label>
               <label class="field-label">Umbral para formas (%) <input type="number" id="fitThreshold" min="1" max="100" value="95"></label>
@@ -387,8 +397,9 @@
       <button class="primary-button" autofocus>Cerrar y ver comparación</button>
     </form>
   </dialog>
-  <script src="/static/regions.js?v=21" defer></script>
-  <script src="/static/app.js?v=directed-flow-60" defer></script>
+  <script src="/static/i18n.js?v=3" defer></script>
+  <script src="/static/regions.js?v=22" defer></script>
+  <script src="/static/app.js?v=directed-flow-66" defer></script>
 </body>
 </html>
 

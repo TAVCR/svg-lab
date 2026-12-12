@@ -5,6 +5,9 @@ semántica de regiones, aprobación por región y editor vectorial manual.
 
 English version: [README.md](README.md)
 
+La interfaz web está disponible en español e inglés. Usa el control ES / EN de
+la barra superior; el idioma elegido se guarda en este navegador.
+
 ## Qué hace
 
 SVG LAB toma una imagen ráster (PNG, JPG, etc.) y produce un SVG editable:
@@ -35,8 +38,8 @@ los seleccionas explícitamente.
 - GPU NVIDIA. Unlimited-SVG requiere al menos 8 GB de VRAM libres (la
   aplicación lo comprueba antes de iniciar un trabajo y rechaza cargar el
   modelo si no se cumple).
-- Un entorno virtual de Python dentro de WSL con FastAPI, uvicorn, OpenCV,
-  Pillow, NumPy y CairoSVG instalados.
+- Python 3.10 o posterior y los paquetes de `requirements.txt` (WSL es el
+  entorno de servidor probado).
 - llama.cpp para Windows para ejecutar Qwen4 (GGUF) en el lado de Windows.
 - Opcional: un servidor vLLM local para ERNIE-VL; OmniSVG como motor extra.
 
@@ -57,9 +60,8 @@ descargarlos tú mismo (ver abajo).
      (licencia pendiente de verificación — ver
      [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)).
 
-3. Configura las rutas con variables de entorno. Los valores por defecto de
-   los scripts apuntan a la máquina de desarrollo original y no funcionarán en
-   la tuya; sobresríbelas:
+3. Configura las rutas con variables de entorno si las ubicaciones
+   predeterminadas para modelos o caché no corresponden a tu equipo:
 
    | Variable | Propósito |
    |---|---|
@@ -82,10 +84,14 @@ descargarlos tú mismo (ver abajo).
    Arranca uvicorn en `http://127.0.0.1:8765` y espera a que `/api/health`
    responda. Detente con `bash stop-server.sh`.
 
+   Instala primero las dependencias web con `python3 -m pip install -r
+   requirements.txt`. Los pesos y runtimes específicos de cada modelo se
+   instalan por separado; SVG LAB no los descarga automáticamente.
+
 ## Inicio rápido
 
-1. Abre `http://127.0.0.1:8765/` en el navegador (la interfaz está en
-   español).
+1. Abre `http://127.0.0.1:8765/` en el navegador y elige español o inglés con
+   el control ES / EN de la barra superior.
 2. Sube una imagen (o pégala con Ctrl+V) y elige un motor.
 3. Revisa las regiones propuestas, marca las que quieras regenerar y elige un
    motor por región si hace falta.
