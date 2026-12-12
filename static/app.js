@@ -1624,11 +1624,17 @@ async function cancelGeneration() {
   }
 }
 
+byId('checkAiSetup').addEventListener('click', checkHealth);
+
 async function checkHealth() {
+  const setupStatus = byId('aiSetupStatus');
+  setupStatus.textContent = 'Comprobando…';
   try {
     const response = await fetch('/api/health', { cache: 'no-store' });
+    setupStatus.textContent = 'Codex no disponible o sin sesión';
     const data = await response.json();
     engineAvailability = data;
+    setupStatus.textContent = data.codex_cli_ready ? 'Codex conectado' : 'Codex no disponible o sin sesión';
     byId('solAnalyst').disabled = !data.codex_cli_ready ||
       !data.openai_models?.some((model) => model.id === 'gpt-6.2-sol');
     if (byId('recommendationAnalyst').value === 'recommend-sol') {

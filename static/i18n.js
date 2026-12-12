@@ -1,5 +1,16 @@
 (() => {
   const en = {
+    "Configurar motores de IA": "Set up AI engines",
+    "Qwen local · instalar motor y modelo": "Local Qwen · install runtime and model",
+    "Descarga llama.cpp para Windows. Coloca el ejecutable y sus bibliotecas en bin-q4, y los dos archivos GGUF y mmproj-F16.gguf en models/qwen4-35b-a3b. Configura QWEN_LLAMA_ROOT en Windows y reinicia SVG LAB.": "Download llama.cpp for Windows. Put the executable and its libraries in bin-q4, and both GGUF shards and mmproj-F16.gguf in models/qwen4-35b-a3b. Set QWEN_LLAMA_ROOT in Windows and restart SVG LAB.",
+    "Descargar llama.cpp": "Download llama.cpp",
+    "Codex CLI · conectar cuenta": "Codex CLI · connect account",
+    "Instala Codex en Windows y ejecuta codex login en PowerShell. Inicia sesión con tu cuenta de ChatGPT si tu plan incluye Codex. Al elegir este motor, la imagen se envía al proveedor.": "Install Codex on Windows and run codex login in PowerShell. Sign in with your ChatGPT account if your plan includes Codex. Choosing this engine sends the image to the provider.",
+    "Guía oficial de Codex CLI": "Official Codex CLI guide",
+    "Comprobar conexión": "Check connection",
+    "Comprobando…": "Checking…",
+    "Codex conectado": "Codex connected",
+    "Codex no disponible o sin sesión": "Codex unavailable or signed out",
     'Archivo oficial': 'Official file',
     'Buscar el logo antes de vectorizar': 'Find the logo before tracing',
     'Marca (opcional)': 'Brand (optional)',
