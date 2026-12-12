@@ -8,6 +8,15 @@ English version: [README.md](README.md)
 La interfaz web está disponible en español e inglés. Usa el control ES / EN de
 la barra superior; el idioma elegido se guarda en este navegador.
 
+## Alcances y limitaciones
+
+- SVG LAB es experimental. Funciona mejor con logos nítidos, rótulos e ilustraciones de colores planos. Las fotos, los degradados, el ruido y los detalles diminutos pueden requerir revisión manual u otro motor.
+- **Buscar primero un logo existente:** «Buscar y recrear en local» consulta Wikidata y Wikimedia Commons para encontrar candidatos SVG o PNG antes de vectorizar tu imagen en el equipo. «Solo buscar» omite la vectorización. Revisa la variante, la procedencia y las condiciones de uso. Si la base de datos referencia un archivo en el dominio de la marca, se muestra el enlace oficial. La cobertura se limita a esas fuentes.
+- **Privacidad:** Qwen identifica la marca en el equipo. También puedes escribirla. Solo se envía el nombre a Wikidata. La vectorización local funciona sin conexión una vez instalados los modelos y las dependencias. Los motores en la nube son opcionales y requieren una selección explícita.
+- Qwen propone las regiones. Si su plan no está disponible o es inválido, la app recurre al agrupamiento geométrico local y muestra un aviso. El ajuste de contornos puede probar trazadores alternativos. Las puntuaciones miden la coincidencia de píxeles y otras propiedades geométricas. Revisa al ampliar las esquinas, las letras finas, los colores y los símbolos pequeños.
+- El ajuste tipográfico depende de las fuentes instaladas en el equipo. Una colección variada facilita encontrar una fuente parecida. Puede ser necesario confirmar el texto. Las letras se exportan como contornos.
+- El entorno documentado es Windows con WSL2. Los requisitos de GPU y modelos varían según el motor. Los pesos se instalan por separado.
+
 ## Qué hace
 
 SVG LAB toma una imagen ráster (PNG, JPG, etc.) y produce un SVG editable:

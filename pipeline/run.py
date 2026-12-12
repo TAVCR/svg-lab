@@ -248,6 +248,8 @@ def run(app,job_id,parts,size,folder,options,direct=None,approve=None):
         reports.append(row)
         if 'role' in part:
             row.update(role=part['role'],planner=part['planner'],pieces=len(part['components']))
+            if part.get('planner_warning'):
+                row['planner_warning']=part['planner_warning']
         order={'primitiva':['primitiva'],'texto_fuente':['tipografia'],
                'forma_plana':['baidu'],'compleja':['vtracer','baidu']}[part['kind']]+['potrace']
         if direct and part['kind'] in ('texto_fuente','forma_plana') and options['tries']>=3:
@@ -276,8 +278,8 @@ def run(app,job_id,parts,size,folder,options,direct=None,approve=None):
                 part['original']=region
                 part['coverage']=lettering.coverage(part['crop'],region)
                 target=np.asarray(part['coverage'])>=128
-                order=['rotulo','vtracer','potrace','baidu']
-            elif part.get('role')=='flat' and min(w,h)>=32:
+                order=['rotulo','smooth','vtracer','potrace','baidu']
+            elif part.get('role')=='flat':
                 part['coverage']=lettering.coverage(part['crop'],region)
                 target=np.asarray(part['coverage'])>=128
                 order=['smooth','vtracer','potrace']

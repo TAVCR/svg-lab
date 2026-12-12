@@ -126,6 +126,7 @@ function formatTime(seconds) {
 }
 
 function setBusy(value) {
+  byId('logoLookup').disabled = value;
   isBusy = value;
   generateButton.disabled = value || !file;
   compareButton.disabled = value || !file;
@@ -229,6 +230,7 @@ function clearFile() {
   if (isBusy) return;
   resetDetails();
   file = null;
+  byId('logoLookup').hidden = true;
   feedbackKey = null;
   rejectedEngines = new Set();
   fileInput.value = '';
@@ -261,6 +263,9 @@ async function chooseFile(nextFile) {
   clearResult();
   resetDetails();
   file = nextFile;
+  byId('logoLookup').hidden = false;
+  byId('logoBrand').value = '';
+  byId('lookupResults').replaceChildren();
   savedRegionPlan = null;
   byId("regionPlanStatus").hidden = true;
   feedbackKey = null;
@@ -523,6 +528,71 @@ function previewRegions() {
   setOutputBadge('Analizando regiones', 'running');
   void submitDirected('plan-baidu');
 }
+
+let lookupController = null;
+async function findLogo(recreate) {
+  if (!file || isBusy) return;
+  const original = file;
+  const controller = new AbortController();
+  lookupController = controller;
+  const {signal} = controller;
+  const results = byId('lookupResults');
+  const input = byId('logoBrand');
+  let name = input.value.trim();
+  setBusy(true);
+  const link = (parent, title, url) => {
+    const a = document.createElement('a');
+    a.href = url;
+    a.target = '_blank';
+    a.rel = 'noopener noreferrer';
+    a.textContent = title;
+    parent.append(a);
+  };
+  try {
+    if (!name) {
+      results.textContent = 'Identificando la marca con Qwen local…';
+      const body = new FormData();
+      body.append('file', original);
+      const response = await fetch('/api/logo-name', {method:'POST', body, signal});
+      if (!response.ok) throw Error();
+      name = (await response.json()).brand;
+      input.value = name;
+    }
+    if (!name) {
+      results.textContent = 'Escribe la marca para buscarla.';
+    } else {
+      results.textContent = 'Buscando logos en Wikidata…';
+      const response = await fetch('/api/logo-search?brand=' + encodeURIComponent(name), {signal});
+      if (!response.ok) throw Error();
+      const {matches} = await response.json();
+      results.textContent = matches.length ? 'Posibles versiones en Wikimedia. Comprueba la variante y su procedencia.' : 'Sin archivos coincidentes. Prueba otro nombre.';
+      for (const item of matches) {
+        const row = document.createElement('p');
+        row.append(item.label + ' · ');
+        if (item.official) {
+          link(row, 'Archivo oficial', item.official);
+          row.append(' · ');
+        }
+        link(row, item.format, item.file);
+        row.append(' · ');
+        link(row, 'Fuente y licencia', item.source);
+        if (item.site) {
+          row.append(' · ');
+          link(row, 'Sitio oficial', item.site);
+        }
+        results.append(row);
+      }
+    }
+  } catch {
+    results.textContent = signal.aborted ? 'Búsqueda cancelada' : 'Búsqueda no disponible. Puedes vectorizar en local.';
+  } finally {
+    lookupController = null;
+    setBusy(false);
+  }
+  if (!signal.aborted && original === file && recreate) startDirected(['decompose']);
+}
+byId('lookupStart').onclick = () => findLogo(true);
+byId('lookupOnly').onclick = () => findLogo(false);
 
 async function startDirected(selectedEngines) {
   if (!file || isBusy) return;
@@ -1092,6 +1162,13 @@ function handleDirected(job) {
         ' · mínimo ' + pct(part.threshold) + (part.accepted ? ' · Aceptada' : ' · Revisar');
       card.card.append(line);
     }
+    const plannerWarning = result.parts_report?.find(part => part.planner_warning)?.planner_warning;
+    if (plannerWarning) {
+      const warning = document.createElement('p');
+      warning.className = 'error-box';
+      warning.textContent = plannerWarning;
+      card.card.append(warning);
+    }
     const candidate = { id: job.id, label: run.label, result, card };
     const draft = run.regionDraft;
     run.regionDraft = null;
@@ -1532,6 +1609,10 @@ async function pollJob(jobId) {
 }
 
 async function cancelGeneration() {
+  if (lookupController) {
+    lookupController.abort();
+    return;
+  }
   if (comparison) comparison.stopped = true;
   if (!activeJobId) return;
   cancelButton.disabled = true;

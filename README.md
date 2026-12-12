@@ -8,6 +8,15 @@ Spanish version: [README.es.md](README.es.md)
 The web interface is available in English and Spanish. Use the EN / ES
 control in the top-right corner; the choice is saved in this browser.
 
+## Scope and limitations
+
+- SVG LAB is experimental. It works best with clean logos, lettering and flat illustrations. Photos, gradients, noisy inputs and tiny details may require manual review or a different engine.
+- **Find an existing logo first:** “Search and recreate locally” checks Wikidata and Wikimedia Commons for SVG or PNG candidates before tracing your image locally. “Search only” skips tracing. Check the version, source and usage terms. An official asset link appears when the database references a matching file on the brand’s domain. Coverage is limited to those sources.
+- **Privacy:** Qwen identifies the brand locally. You can enter it manually. Only the brand name is sent to Wikidata. Local tracing can run offline once its dependencies and model weights are installed. Cloud engines are optional and require an explicit selection.
+- Qwen proposes regions. If its plan is unavailable or invalid, SVG LAB uses local geometric grouping and reports the fallback. Contour fitting tries alternative tracers where appropriate. Similarity scores measure raster overlap and related geometric properties. Inspect corners, fine lettering, colors and small marks at an enlarged scale.
+- Local font matching depends on the fonts installed on your computer. A diverse collection improves the odds of finding a close match. Matching can require text confirmation. The exported lettering is converted to outlines.
+- The documented setup is Windows with WSL2. GPU and model requirements vary by engine. Model weights are installed separately.
+
 ## What it does
 
 SVG LAB takes a raster image (PNG, JPG, etc.) and produces an editable SVG:

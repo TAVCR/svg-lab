@@ -1,6 +1,11 @@
 param([string]$RequestPath, [string]$ResponsePath, [string]$LlamaRoot = $env:QWEN_LLAMA_ROOT)
 $ErrorActionPreference = 'Stop'
-if ([string]::IsNullOrWhiteSpace($LlamaRoot)) { $LlamaRoot = Join-Path $PSScriptRoot 'models\llama.cpp' }
+if ([string]::IsNullOrWhiteSpace($LlamaRoot)) {
+    $LlamaRoot = Join-Path $PSScriptRoot 'models\llama.cpp'
+    if (!(Test-Path -LiteralPath $LlamaRoot)) {
+        $LlamaRoot = Join-Path (Split-Path $PSScriptRoot) 'LLAMA-CPP'
+    }
+}
 $root = $LlamaRoot
 $model = Join-Path $root 'models\qwen4-35b-a3b'
 $exe = Join-Path $root 'bin-q4\llama-server.exe'
@@ -11,6 +16,9 @@ if (Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyCon
 }
 $weights = Join-Path $model 'Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00002.gguf'
 $projector = Join-Path $model 'mmproj-F16.gguf'
+foreach ($required in @($exe, $weights, $projector)) {
+    if (!(Test-Path -LiteralPath $required -PathType Leaf)) { throw "Configure QWEN_LLAMA_ROOT. Missing $required" }
+}
 $serverArgs = @('-m', ('"' + $weights + '"'), '--mmproj', ('"' + $projector + '"'),
     '--host', '127.0.0.1', '--port', $port, '-c', '8192', '-np', '1', '-ngl', '99',
     '--n-cpu-moe', '20', '--override-tensor', 'per_layer_token_embd.weight=CPU',

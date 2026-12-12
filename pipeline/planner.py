@@ -36,10 +36,23 @@ def ask_plan(ask,path,folder,atoms):
             "[id,x,y,width,height,R,G,B,multicolor]. Group disconnected components by semantic element. "
             "Separate each line and each font style. Use script for custom or tilted lettering, font for "
             "regular typeset lines, art for multicolor illustrations, flat for shapes, mark for tiny symbols. "
+            "Joined letters and custom wordmarks are script. Use font only for readable lines of separate glyphs. "
             "Keep accents with their word. Return ONLY JSON array of pairs [[type,[ids]],...] "
             "with double quoted types. Include each id once. Data: "+json.dumps(rows))
     raw=ask(path,folder/'plan.json',prompt,1000)
-    return json.loads(raw[raw.index('['):raw.rindex(']')+1])
+    plan=json.loads(raw[raw.index('['):raw.rindex(']')+1])
+    seen=set()
+    for kind,ids in plan:
+        if kind not in ('script','flat','art','mark','font') or not isinstance(ids,list) or not ids:
+            raise ValueError('Invalid region')
+        for chunk in ids:
+            for idx in chunk if isinstance(chunk,list) else [chunk]:
+                if type(idx) is not int or idx in seen or not 0<=idx<len(atoms):
+                    raise ValueError('Invalid component')
+                seen.add(idx)
+    if len(seen)!=len(atoms):
+        raise ValueError('Incomplete plan')
+    return plan
 
 
 def group_atoms(atoms,plan):
@@ -94,19 +107,61 @@ def group_atoms(atoms,plan):
     return groups
 
 
+def merge_touching_flat_groups(groups):
+    """Avoid seams where geometry fallback split one aligned flat-ink element."""
+    groups=list(groups)
+    changed=True
+    while changed:
+        changed=False
+        for i,(role,key,members) in enumerate(groups):
+            if role!='flat':
+                continue
+            a=np.asarray([m['box'] for m in members])
+            ax,ay=a[:,:2].min(0)
+            ar,ab=(a[:,:2]+a[:,2:]).max(0)
+            ah=ab-ay
+            for j in range(i+1,len(groups)):
+                other,_,more=groups[j]
+                if other!='flat' or np.linalg.norm(np.subtract(members[0]['color'],more[0]['color']))>35:
+                    continue
+                b=np.asarray([m['box'] for m in more])
+                bx,by=b[:,:2].min(0)
+                br,bb=(b[:,:2]+b[:,2:]).max(0)
+                bh=bb-by
+                if min(ah,bh)/max(ah,bh)<.58:
+                    continue
+                overlap=max(0,min(ab,bb)-max(ay,by))
+                if overlap/min(ah,bh)<.55:
+                    continue
+                gap=max(0,bx-ar,ax-br)
+                if gap>.28*min(ah,bh):
+                    continue
+                members.extend(more)
+                groups.pop(j)
+                changed=True
+                break
+            if changed:
+                break
+    return groups
+
+
 def plan_image(path,folder,ask):
     im,labels,atoms=extract(path)
     if len(atoms)<2:
         return decompose(path)
+    warning=None
     try:
         plan=ask_plan(ask,path,folder,atoms)
         groups=group_atoms(atoms,plan)
         origin='Qwen local'
         if not plan:
             raise ValueError()
+    except InterruptedError:
+        raise
     except (ValueError,TypeError,RuntimeError,OSError,KeyError,IndexError):
-        groups=group_atoms(atoms,[])
+        groups=merge_touching_flat_groups(group_atoms(atoms,[]))
         origin='Análisis geométrico local'
+        warning='Qwen no pudo completar el análisis; se usó segmentación geométrica local.'
     # Tiny isolated marks may be grouped into the surrounding word.
     from .registered import tiny_registration
     for role,key,members in groups[:]:
@@ -120,6 +175,11 @@ def plan_image(path,folder,ask):
     parts=[]
     data=np.asarray(im)
     for role,_,members in groups:
+        # A single wide connected shape cannot support reliable line-level font fitting.
+        if role=='font' and len(members)==1:
+            _,_,width,height=members[0]['box']
+            if width>1.25*height:
+                role='script'
         boxes=np.array([a['box'] for a in members])
         x,y=boxes[:,:2].min(0)
         r,b=(boxes[:,:2]+boxes[:,2:]).max(0)
@@ -134,6 +194,6 @@ def plan_image(path,folder,ask):
         if role!='art':
             rgba[mask,:3]=np.median(rgba[mask,:3],axis=0)
         kind={'art':'compleja','font':'texto_fuente'}.get(role,'forma_plana')
-        parts.append(dict(kind=kind,role=role,planner=origin,components=members,
+        parts.append(dict(kind=kind,role=role,planner=origin,planner_warning=warning,components=members,
                           box=list(map(int,(x,y,r,b))),crop=Image.fromarray(rgba)))
     return im.size,sorted(parts,key=lambda m:(m['box'][1],m['box'][0]))

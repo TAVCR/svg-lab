@@ -70,6 +70,15 @@
           <button class="icon-button" id="removeFile" type="button" aria-label="Quitar imagen">×</button>
         </div>
 
+        <fieldset id="logoLookup" hidden style="min-width:0;margin:12px 0;border:1px solid #b6ced1;border-radius:10px;padding:12px">
+          <legend>Buscar el logo antes de vectorizar</legend>
+          <label for="logoBrand">Marca (opcional)</label>
+          <input id="logoBrand" type="text" maxlength="64" autocomplete="off" style="width:100%;min-width:0">
+          <p class="field-help">Qwen identifica la marca en tu equipo si dejas el campo vacío. Solo el nombre se consulta en Wikidata. Después se recrea tu imagen localmente.</p>
+          <button type="button" class="primary-button" id="lookupStart">Buscar y recrear en local</button>
+          <button type="button" class="secondary-button" id="lookupOnly">Solo buscar</button>
+          <div id="lookupResults" aria-live="polite" style="overflow-wrap:anywhere"></div>
+        </fieldset>
         <fieldset id="initialEngine">
           <legend>Motores para generar desde la imagen original</legend>
           <label><input type="checkbox" id="allEngines"> Seleccionar todos</label>
@@ -397,9 +406,9 @@
       <button class="primary-button" autofocus>Cerrar y ver comparación</button>
     </form>
   </dialog>
-  <script src="/static/i18n.js?v=3" defer></script>
+  <script src="/static/i18n.js?v=4" defer></script>
   <script src="/static/regions.js?v=22" defer></script>
-  <script src="/static/app.js?v=directed-flow-66" defer></script>
+  <script src="/static/app.js?v=directed-flow-67" defer></script>
 </body>
 </html>
 
