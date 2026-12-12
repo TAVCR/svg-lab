@@ -10,6 +10,7 @@ control in the top-right corner; the choice is saved in this browser.
 
 ## Scope and limitations
 
+- **Project focus:** Frontier AI systems such as Sol, Gemini, and Claude can already produce near-perfect logo recreations in many cases with only a few adjustments. SVG LAB explores how to approach that level of fidelity with locally run AI models and existing vectorization tools, so designers can work without relying on cloud models. This is an experimental goal, not a guarantee of equal results; optional cloud engines remain available for comparison or generation when explicitly selected.
 - SVG LAB is experimental. It works best with clean logos, lettering and flat illustrations. Photos, gradients, noisy inputs and tiny details may require manual review or a different engine.
 - **Find an existing logo first:** “Search and recreate locally” checks Wikidata and Wikimedia Commons for SVG or PNG candidates before tracing your image locally. “Search only” skips tracing. Check the version, source and usage terms. An official asset link appears when the database references a matching file on the brand’s domain. Coverage is limited to those sources.
 - **Privacy:** Qwen identifies the brand locally. You can enter it manually. Only the brand name is sent to Wikidata. Local tracing can run offline once its dependencies and model weights are installed. Cloud engines are optional and require an explicit selection.
