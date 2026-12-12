@@ -69,6 +69,8 @@ def run(app,job_id,parts,size,folder,options,direct=None,approve=None):
         reports.append(row)
         order={'primitiva':['primitiva'],'texto_fuente':['tipografia'],
                'forma_plana':['baidu'],'compleja':['vtracer','baidu']}[part['kind']]+['potrace']
+        if direct and part['kind'] in ('texto_fuente','forma_plana') and options['tries']>=3:
+            order.insert(1,'vtracer')
         if options.get('fast'):
             order=[m for m in order if m!='baidu']
         best=None
