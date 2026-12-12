@@ -40,3 +40,5 @@ Fecha de verificación: 2026-12-08.
   original.
 - Esta tabla no es un aviso legal definitivo; la auditoría formal de licencias
   está planificada (ver [ROADMAP.md](ROADMAP.md)).
+## Descomposición local
+Tesseract OCR y datos eng/spa (Apache-2.0), fontTools (MIT), uharfbuzz (Apache-2.0), HarfBuzz (MIT), Montserrat (SIL OFL 1.1, licencia junto al archivo local). Potrace se invoca como ejecutable independiente GPL-2+. Las fuentes del sistema conservan sus licencias.

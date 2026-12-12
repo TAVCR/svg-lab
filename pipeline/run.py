@@ -103,12 +103,14 @@ def run(app,job_id,parts,size,folder,options,direct=None,approve=None):
                     if engine=='tipografia':
                         row['font']=part['font']
                     part['diff']=Image.fromarray(np.stack([target,prediction,prediction],2).astype('uint8')*255)
-                if score>=options['threshold']:
+                cutoff=options.get('font_threshold',options['threshold']) if engine=='tipografia' else options['threshold']
+                if score>=cutoff:
                     break
             except Exception as exc:
                 attempt['error']=str(exc)[:200]
         row['seconds']=round(time.monotonic()-start,2)
-        row['accepted']=row['score']>=options['threshold']
+        row['threshold']=options.get('font_threshold',options['threshold']) if row.get('engine')=='tipografia' else options['threshold']
+        row['accepted']=row['score']>=row['threshold']
         if best is not None:
             app._scope_svg_ids(best,f'component{i}-')
             best.set('x',str(x))

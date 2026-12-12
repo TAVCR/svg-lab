@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#e8eef0">
   <meta name="description" content="Convierte imágenes en SVG localmente con Unlimited-SVG.">
   <title>SVG LAB · Vectorización local</title>
-  <link rel="stylesheet" href="/static/styles.css?v=region-controls-15">
+  <link rel="stylesheet" href="/static/styles.css?v=region-controls-16">
 </head>
 <body>
   <header class="topbar">
@@ -70,6 +70,17 @@
           <legend>Motores para generar desde la imagen original</legend>
           <label><input type="checkbox" id="allEngines"> Seleccionar todos</label>
           <div id="engineChoices"></div>
+          <div id="fitSettings" hidden>
+            <p class="field-help">Para un logo completo usa Descomposición local. Para una sola línea usa Tipografía local y confirma el texto detectado. Ambos trabajan directamente con la imagen.</p>
+            <div id="splitSettings">
+              <label><input id="fitConfirm" type="checkbox"> Revisar texto leído antes de generar</label>
+              <label><input id="fitManual" type="checkbox"> Consultarme antes de cada reintento</label>
+              <label class="field-label">Umbral para formas (%) <input type="number" id="fitThreshold" min="1" max="100" value="95"></label>
+              <label class="field-label">Umbral para fuentes (%) <input type="number" id="fontThreshold" min="1" max="100" value="88"></label>
+              <label class="field-label">Intentos por región <input type="number" id="fitTries" min="1" max="3" value="3"></label>
+            </div>
+          </div>
+          <div id="maskOptions">
           <label class="field-label" for="baiduExact">Regiones para Qwen4</label>
           <select class="select-control" id="baiduExact" aria-describedby="baiduRegionsHelp">
             <option value="0">Automático</option>
@@ -85,8 +96,49 @@
             <option value="10">10 regiones</option>
             <option value="11">11 regiones</option>
             <option value="12">12 regiones</option>
+            <option value="13">13 regiones</option>
+            <option value="14">14 regiones</option>
+            <option value="15">15 regiones</option>
+            <option value="16">16 regiones</option>
+            <option value="17">17 regiones</option>
+            <option value="18">18 regiones</option>
+            <option value="19">19 regiones</option>
+            <option value="20">20 regiones</option>
+            <option value="21">21 regiones</option>
+            <option value="22">22 regiones</option>
+            <option value="23">23 regiones</option>
+            <option value="24">24 regiones</option>
+            <option value="25">25 regiones</option>
+            <option value="26">26 regiones</option>
+            <option value="27">27 regiones</option>
+            <option value="28">28 regiones</option>
+            <option value="29">29 regiones</option>
+            <option value="30">30 regiones</option>
+            <option value="31">31 regiones</option>
+            <option value="32">32 regiones</option>
+            <option value="33">33 regiones</option>
+            <option value="34">34 regiones</option>
+            <option value="35">35 regiones</option>
+            <option value="36">36 regiones</option>
+            <option value="37">37 regiones</option>
+            <option value="38">38 regiones</option>
+            <option value="39">39 regiones</option>
+            <option value="40">40 regiones</option>
+            <option value="41">41 regiones</option>
+            <option value="42">42 regiones</option>
+            <option value="43">43 regiones</option>
+            <option value="44">44 regiones</option>
+            <option value="45">45 regiones</option>
+            <option value="46">46 regiones</option>
+            <option value="47">47 regiones</option>
+            <option value="48">48 regiones</option>
           </select>
           <p class="field-help" id="baiduRegionsHelp">Se aplica a Baidu por partes. Podrás ajustar los recortes antes de vectorizar.</p>
+          <label class="field-label" for="segmentationIntent">Instrucciones para Qwen sobre las máscaras</label>
+          <textarea id="segmentationIntent" class="select-control" rows="3" maxlength="600"
+            placeholder="Ej. Crea una máscara por cada letra del texto pequeño. Mantén el rótulo grande en una sola región."></textarea>
+
+          </div>
         </fieldset>
         <div class="actions primary-actions">
           <button class="secondary-button" id="previewRegionsButton" type="button" disabled>Previsualizar regiones</button>
@@ -187,7 +239,7 @@
           <p class="progress-caption" id="progressCaption">El modelo está trabajando localmente.</p>
         </div>
 
-        <button class="primary-button" id="reviewLatestRegions" type="button" hidden>Corregir regiones de la última versión</button>
+        <button class="primary-button" id="reviewLatestRegions" type="button" hidden>Regenerar por secciones</button>
         <button class="primary-button" id="judgeBatch" type="button" hidden>Comparar con Sol</button>
         <div class="preview-background">
           <label class="field-label" for="previewBackground">Fondo de vista previa</label>
@@ -249,6 +301,12 @@
 
     <footer class="app-footer"><span><i></i> Modelo disponible sin conexión</span><span>Entrada global hasta 2048 × 2048</span></footer>
   </main>
+  <dialog id="fitDialog" style="width:min(90vw,560px);max-height:85vh;overflow:auto">
+    <form id="fitForm"><h2 id="fitTitle"></h2><div id="fitFields"></div>
+      <button class="primary-button" type="submit" id="fitYes">Confirmar texto</button>
+      <button class="secondary-button" type="button" id="fitNo">Cancelar</button>
+    </form>
+  </dialog>
   <dialog id="regionEditor" aria-labelledby="regionTitle">
     <h2 id="regionTitle">Revisar regiones de Qwen4</h2>
     <p id="regionCount" aria-live="polite"></p>
@@ -267,8 +325,8 @@
       <button type="button" id="regionUndo">Deshacer</button>
       <button type="button" id="regionRedo">Rehacer</button>
       <button type="button" id="regionToPolygon">Convertir en polígono</button>
-      <button type="button" id="regionDelete">Eliminar región</button>
-      <label>Zoom <input id="regionZoom" type="range" min="100" max="600" value="100"></label>
+      <button type="button" id="regionDelete" aria-keyshortcuts="Delete">Eliminar región</button>
+      <label title="Ctrl + rueda sobre el lienzo">Zoom <input id="regionZoom" type="range" min="100" max="600" value="100"></label>
     </div>
     <div class="region-tools" id="regionAddTools" role="group" aria-label="Añadir región">
       <strong>Añadir región</strong>
@@ -293,7 +351,7 @@
     <div id="regionMarginTools" class="region-tools" hidden>
       <label>Margen <input id="regionMargin" type="range" min="0" max="40" value="8" step="1" aria-describedby="regionMarginValue"> <output id="regionMarginValue">0.8%</output></label>
       <button type="button" id="regionSnapInk">Ceñir a la tinta</button>
-      <span class="field-help">El margen es el aire blanco alrededor del recorte que verá el modelo. Las flechas mueven el vértice; Mayús acelera; Supr lo quita.</span>
+      <span class="field-help">El margen es el aire blanco alrededor del recorte que verá el modelo. Las flechas mueven el vértice; Mayús acelera. Supr elimina la región seleccionada.</span>
     </div>
     <p id="regionWarning" role="status"></p>
     <div class="region-tools region-editor-footer">
@@ -305,19 +363,21 @@
   <dialog id="regionReview" aria-labelledby="regionReviewTitle">
     <h2 id="regionReviewTitle">¿Qué regiones quieres corregir?</h2>
     <p>Marca las regiones que salieron mal. Las demás se conservan en el SVG ensamblado.</p>
-    <p id="regionReviewStatus" aria-live="polite"></p>
-    <div id="regionReviewCards"></div>
-    <p class="field-help">Las guías del editor solo delimitan el recorte. Aquí se comparan los píxeles de referencia con lo que dibujó Baidu.</p>
-    <div class="region-tools">
-      <label for="pendingRegionEngine">Motor para las regiones pendientes</label>
+    <div class="region-review-toolbar">
+      <p id="regionReviewStatus" aria-live="polite"></p>
+      <div class="region-review-toolbar-actions">
+        <button class="primary-button" type="button" id="retryPendingRegions">Regenerar secciones seleccionadas</button>
+        <button class="secondary-button" type="button" id="editPendingRegions">Editar máscaras seleccionadas</button>
+        <form method="dialog"><button class="secondary-button">Volver al logo completo</button></form>
+      </div>
+      <label for="pendingRegionEngine">Motor predeterminado para nuevas regiones</label>
       <select id="pendingRegionEngine">
         <option value="baidu">Baidu local</option>
-        <option value="potrace">Potrace local · contornos de letras</option>
+        <option value="potrace">Potrace local</option>
+        <option value="vtracer">VTracer local</option>
       </select>
-      <button class="primary-button" type="button" id="retryPendingRegions">Regenerar pendientes</button>
-      <button class="secondary-button" type="button" id="editPendingRegions">Editar máscaras seleccionadas</button>
-      <form method="dialog"><button class="secondary-button">Volver al logo completo</button></form>
     </div>
+    <div id="regionReviewCards"></div>
   </dialog>
   <dialog id="attemptReview" aria-labelledby="attemptReviewTitle">
     <h2 id="attemptReviewTitle"></h2>
@@ -327,8 +387,8 @@
       <button class="primary-button" autofocus>Cerrar y ver comparación</button>
     </form>
   </dialog>
-  <script src="/static/regions.js?v=11" defer></script>
-  <script src="/static/app.js?v=directed-flow-39" defer></script>
+  <script src="/static/regions.js?v=21" defer></script>
+  <script src="/static/app.js?v=directed-flow-60" defer></script>
 </body>
 </html>
 

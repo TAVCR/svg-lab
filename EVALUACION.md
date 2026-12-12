@@ -111,3 +111,57 @@ wsl /root/unlimited-svg/.venv-svg-hf/bin/python tools/report_results.py
 3. No se evaluó SAM 2: añadiría una dependencia pesada sin mejora demostrada
    frente al pipeline Qwen4+OpenCV actual (criterio: solo modelos con mejora objetiva).
 4. Los tiempos de carga de Qwen4 son estimaciones de uso, no mediciones fina s.
+## Descomposición local
+
+En Ubuntu WSL instalar con `apt install tesseract-ocr tesseract-ocr-eng tesseract-ocr-spa` e instalar `fonttools uharfbuzz` con pip en el intérprete de SVG LAB. SVG_LAB_FONTS admite carpetas separadas por punto y coma (Windows o WSL). Por defecto busca en ~/.local/share/fonts, /usr/share/fonts y /mnt/c/Windows/Fonts. SVG_LAB_LANG por defecto eng+spa y SVG_LAB_OCR por defecto tesseract.
+
+POST /api/jobs admite engine=decompose o font-fit, fit_confirm, fit_manual, fit_tries, fit_threshold y font_threshold. Si question aparece al consultar el trabajo, enviar a POST /api/jobs/{id}/answer el mapa de índices a transcripciones o {"allow":true} para reintentar. El tiempo de espera es 600 s.
+
+Mediciones con `python -m tools.benchmark_parts`. Mismos recortes para Potrace actual y selección CPU sin Qwen ni Baidu. Segundos por región sin descomposición inicial. IoU binaria y F1 con tolerancia de un píxel, independientes del color. Un fallo de umbral puede producir un candidato. La referencia tipográfica es papa-johns-eslogan-tipografico.png. La aprobación humana del archivo concreto no está registrada. Los casos con identificadores requieren los trabajos locales. La columna de fallos cuenta errores de ejecución y no rechazos por umbral. La fila Papa Johns 3 muestra pérdida de coincidencia binaria al priorizar curvas tipográficas. Soluciones Digitales 5 queda bajo el umbral. El recuento de formas no mide la complejidad interna de cada path.
+
+|Caso y región|Motor|IoU|F1|Formas|s|Fallos de intento|
+|---|---|---:|---:|---:|---:|---:|
+|Referencia tipográfica 1|Potrace|0.984|0.997|11|0.25|0|
+|Referencia tipográfica 1|Auto CPU|0.984|0.997|11|0.23|0|
+|Referencia tipográfica 2|Potrace|0.873|0.768|32|0.15|0|
+|Referencia tipográfica 2|Auto CPU|0.918|0.935|1|3.66|0|
+|Papa Johns 1|Potrace|0.996|1.000|9|0.20|0|
+|Papa Johns 1|Auto CPU|0.996|1.000|9|0.20|0|
+|Papa Johns 2|Potrace|1.000|1.000|1|0.06|0|
+|Papa Johns 2|Auto CPU|1.000|1.000|1|0.06|0|
+|Papa Johns 3|Potrace|1.000|1.000|32|0.15|0|
+|Papa Johns 3|Auto CPU|0.900|0.965|1|2.66|0|
+|Eslogan Sol 1|Potrace|0.977|1.000|1161|0.67|0|
+|Eslogan Sol 1|Auto CPU|0.977|1.000|1161|1.04|0|
+|BCR 1|Potrace|1.000|1.000|19|0.39|0|
+|BCR 1|Auto CPU|1.000|1.000|19|0.39|0|
+|BCR 2|Potrace|1.000|1.000|1|0.22|0|
+|BCR 2|Auto CPU|1.000|1.000|1|0.21|0|
+|BCR 3|Potrace|1.000|1.000|7|0.14|0|
+|BCR 3|Auto CPU|1.000|1.000|7|1.90|0|
+|Banco Popular 1|Potrace|1.000|1.000|1|0.07|0|
+|Banco Popular 1|Auto CPU|1.000|1.000|1|0.07|0|
+|Banco Popular 2|Potrace|1.000|1.000|1|0.07|0|
+|Banco Popular 2|Auto CPU|1.000|1.000|1|0.07|0|
+|Banco Popular 3|Potrace|1.000|1.000|1|0.38|0|
+|Banco Popular 3|Auto CPU|1.000|1.000|1|0.39|0|
+|Banco Popular 4|Potrace|1.000|1.000|1|0.07|0|
+|Banco Popular 4|Auto CPU|1.000|1.000|1|0.07|0|
+|Banco Popular 5|Potrace|1.000|1.000|1|0.07|0|
+|Banco Popular 5|Auto CPU|1.000|1.000|1|0.07|0|
+|Selenios 1|Potrace|1.000|1.000|19|0.38|0|
+|Selenios 1|Auto CPU|1.000|1.000|19|0.64|0|
+|Soluciones Digitales 1|Potrace|1.000|1.000|1|0.38|0|
+|Soluciones Digitales 1|Auto CPU|1.000|1.000|1|0.37|0|
+|Soluciones Digitales 2|Potrace|1.000|1.000|1|0.07|0|
+|Soluciones Digitales 2|Auto CPU|1.000|1.000|1|0.07|0|
+|Soluciones Digitales 3|Potrace|1.000|1.000|1|0.11|0|
+|Soluciones Digitales 3|Auto CPU|1.000|1.000|1|0.10|0|
+|Soluciones Digitales 4|Potrace|1.000|1.000|20|0.13|0|
+|Soluciones Digitales 4|Auto CPU|1.000|1.000|20|2.38|0|
+|Soluciones Digitales 5|Potrace|0.860|1.000|32|0.14|0|
+|Soluciones Digitales 5|Auto CPU|0.860|1.000|32|3.20|0|
+
+### Ejecución completa de Papa Johns
+
+Trabajo local 120dcd9cdf354f5a8f333262b11a1e45, 122 segundos. Baidu obtuvo IoU 0,93 y F1 0,86 en el rótulo y 0,57 y 0,94 en el registro. Tras consulta local a Qwen ganaron VTracer (IoU 0,980) y Potrace (1,000). El eslogan usó Montserrat (0,900 y F1 0,965). El umbral de fuente de 0,88 se eligió sobre este ejemplo y requiere calibración en otras marcas. La ejecución precede al último ajuste de tintas contiguas, que mantuvo las tres cajas. Los otros casos solo se compararon con los motores CPU. Los números de contornos no miden fidelidad tipográfica.

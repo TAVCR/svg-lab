@@ -29,8 +29,8 @@ def decompose(source):
     border = np.concatenate([data[0],data[-1],data[:,0],data[:,-1]])
     bg = np.median(border[:,:3],axis=0)
     distance = np.max(abs(rgb-bg),axis=2)
-    transparent = np.mean(border[:,3]<32) > .25
-    ink = data[:,:,3]>100 if transparent else distance>48
+    transparent = np.mean(data[:,:,3]<32) > .05
+    ink = data[:,:,3]>100 if transparent else (distance>48) & (data[:,:,3]>100)
     if not ink.any():
         raise ValueError('No se detectó tinta.')
     colors, counts = np.unique(rgb[ink]//32,axis=0,return_counts=True)
@@ -42,7 +42,42 @@ def decompose(source):
         labels[d<best] = i
         best = np.minimum(best,d)
     complex_art = counts[counts.argsort()[-4:]].sum()<.8*ink.sum()
-    n, ids, stats, _ = cv2.connectedComponentsWithStats(ink.astype('uint8'))
+    # Separate touching flat inks. Assign antialiased edges to their nearest solid ink.
+    ids = np.zeros(ink.shape, np.int32)
+    stats = [[0]*5]
+    centers = []
+    for color in palette:
+        if np.linalg.norm(color-bg)<75 and not transparent:
+            continue
+        if any(np.linalg.norm((color-bg)-(old-bg)*np.clip((color-bg)@(old-bg)/max(1,(old-bg)@(old-bg)),0,1))<52 for old in centers):
+            continue
+        if all(np.linalg.norm(color-old)>125 for old in centers):
+            centers.append(color)
+    if not centers:
+        centers=[palette[0]]
+    if not complex_art and len(centers)>1:
+        best.fill(np.inf)
+        for index,color in enumerate(centers):
+            direction=color-bg
+            alpha=np.clip(((rgb-bg)*direction).sum(2)/max(1,direction@direction),0,1)
+            delta=np.linalg.norm(rgb-(bg+alpha[:,:,None]*direction),axis=2)
+            labels[delta<best]=index
+            best=np.minimum(best,delta)
+    else:
+        labels.fill(0)
+    _, connected=cv2.connectedComponents(ink.astype('uint8'))
+    votes=np.bincount((connected*len(centers)+labels).ravel(),
+                      minlength=(connected.max()+1)*len(centers)).reshape(-1,len(centers))
+    dominant=votes.argmax(1)
+    uniform=votes.max(1)>=.85*votes.sum(1)
+    labels=np.where(uniform[connected],dominant[connected],labels)
+    for label in np.unique(labels[ink]):
+        layer=ink & (labels==label)
+        _, local, boxes, _=cv2.connectedComponentsWithStats(layer.astype('uint8'))
+        ids[layer]=local[layer]+len(stats)-1
+        stats.extend(boxes[1:])
+    stats=np.asarray(stats)
+    n=len(stats)
     groups = []
     for i in sorted(range(1,n),key=lambda j:stats[j,0]):
         x,y,w,h,area = map(int,stats[i])
@@ -50,18 +85,18 @@ def decompose(source):
             continue
         roi = np.s_[y:y+h,x:x+w]
         mask = ids[roi]==i
-        color = int(np.bincount(labels[roi][mask]).argmax())
+        color = int(labels[roi][mask][0])
         item = dict(id=i,box=[x,y,w,h],area=area,holes=holes(mask),
                     color=rgb[roi][mask].mean(0).round().astype(int).tolist())
         for group in groups:
             a,b,c,d = group[0]['box']
-            if (np.linalg.norm(palette[color]-group[0]['ink'])<85 and
+            if (np.linalg.norm(centers[color]-group[0]['ink'])<85 and
                 abs(y+h-b-d)<.45*d and h>=.42*d and
                 any(max(x-u-cw,u-x-w)<1.3*d for u,_,cw,_ in (m['box'] for m in group))):
                 group.append(item)
                 break
         else:
-            item['ink']=palette[color].tolist()
+            item['ink']=centers[color].tolist()
             groups.append([item])
         if len(groups)>100:
             complex_art=True
@@ -81,7 +116,7 @@ def decompose(source):
                 group.extend(other)
                 groups.remove(other)
     if complex_art:
-        groups=[[dict(id=0,box=[0,0,*image.size])]]
+        groups=[[dict(id=0,box=list(cv2.boundingRect(ink.astype('uint8'))))]]
     parts=[]
     for group in groups:
         boxes=np.array([m['box'] for m in group])
@@ -99,6 +134,11 @@ def decompose(source):
             ellipse=((xx+.5)/(r-x)-.5)**2+((yy+.5)/(b-y)-.5)**2<=.25
             if mask.mean()>.985 or (ellipse==mask).mean()>.98:
                 kind='primitiva'
+        pixels=rgb[roi].copy()
+        if not complex_art:
+            core=mask & (distance[roi]>.80*distance[roi][mask].max()) if not transparent else mask
+            if core.any():
+                pixels[mask]=np.median(pixels[core],axis=0)
         parts.append(dict(box=list(map(int,[x,y,r,b])),kind=kind,components=group,
-                          crop=Image.fromarray(np.dstack([rgb[roi],mask.astype('uint8')*255]))))
+                          crop=Image.fromarray(np.dstack([pixels,mask.astype('uint8')*255]))))
     return image.size, sorted(parts,key=lambda m:(m['box'][1],m['box'][0]))

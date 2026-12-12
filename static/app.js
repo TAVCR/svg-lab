@@ -345,6 +345,7 @@ async function startGeneration() {
     form.append('background', byId('backgroundSelect').value);
     form.append('engine', byId('engineSelect').value);
     form.append('exact_regions', byId('baiduExact').value);
+  form.append('segmentation_intent', byId('segmentationIntent').value.trim());
     if (engineSelect.value === 'imagegen') form.append('imagegen_instructions', byId('imagegenInstructions').value.trim());
     if (engineSelect.value === 'color-mask') form.append('mask_color', byId('maskColor').value);
     form.append('model', modelSelect.value);
@@ -430,6 +431,8 @@ function showCandidate(result) {
 const DIRECTED_ROUTES = [
   ['baidu-direct', 'Baidu · imagen completa'],
   ['baidu-qwen', 'Baidu por partes · segmentación local con Qwen4'],
+  ['decompose', 'Descomposición local · logo con texto'],
+  ['font-fit', 'Tipografía local · una línea de texto'],
   ['curve-inks', 'Potrace local'],
   ['vtracer', 'VTracer local'],
   ['qwen', 'Qwen4 local (evaluación)'],
@@ -440,14 +443,17 @@ const DIRECTED_ROUTES = [
 
 function currentRegionPlan() {
   return savedRegionPlan?.file === file && savedRegionPlan.exact === byId('baiduExact').value
+    && savedRegionPlan.intent === byId('segmentationIntent').value.trim()
     ? savedRegionPlan.regions : null;
 }
 
 function storeRegionPlan(regions) {
-  savedRegionPlan = {file, exact: byId('baiduExact').value, regions};
+  savedRegionPlan = {file, exact: byId('baiduExact').value, intent: byId('segmentationIntent').value.trim(), regions};
   const choices = byId('engineChoices');
   const direct = choices.querySelector('input[value="baidu-direct"]');
   if (!direct.dataset.explicit) direct.checked = false;
+  const automatic = choices.querySelector('input[value="decompose"]');
+  if (!automatic.dataset.explicit) automatic.checked = false;
   choices.querySelector('input[value="baidu-qwen"]').checked = true;
   updateAllEngines();
 }
@@ -503,7 +509,15 @@ async function submitDirected(engine, fields = {}) {
   const form = new FormData();
   form.append('file', file, file.name);
   form.append('engine', engine);
+  if (engine === 'decompose') {
+    form.set('font_threshold', String(byId('fontThreshold').valueAsNumber / 100));
+    form.set('fit_threshold', String(byId('fitThreshold').valueAsNumber / 100));
+    form.set('fit_tries', byId('fitTries').value);
+    form.set('fit_confirm', byId('fitConfirm').checked);
+    form.set('fit_manual', byId('fitManual').checked);
+  }
   form.append('exact_regions', byId('baiduExact').value);
+  form.append('segmentation_intent', byId('segmentationIntent').value.trim());
   form.append('background', byId('backgroundSelect').value);
   form.append('compare', 'true');
   Object.entries(fields).forEach(([key, value]) => form.append(key, value));
@@ -600,6 +614,13 @@ function finishDirected(message, approved = false) {
   byId('progressCaption').textContent = approved
     ? 'SVG vectorial revisado frente a la referencia.'
     : hasResult ? 'Puedes comparar y descargar el mejor SVG disponible.' : 'Aún no hay un SVG para descargar.';
+  const parts = finishedDirected.best?.result?.parts_report;
+  if (parts?.length && !approved && !finishedDirected.bestReviewed) {
+    const accepted = parts.every(part => part.accepted);
+    setOutputBadge(accepted ? 'Umbrales locales alcanzados' : 'Revisar regiones', accepted ? 'ready' : 'error');
+    byId('progressCaption').textContent = accepted ? 'SVG listo para descargar.' : 'Revisa el detalle de cada región antes de descargar.';
+    return;
+  }
   if (hasResult) setOutputBadge(approved ? 'Revisado por Sol' : 'Requiere revisión', approved ? 'ready' : 'error');
 }
 
@@ -675,13 +696,15 @@ function openRegionReview(run, candidate) {
   const dialog = byId('regionReview');
   const regions = candidate.result.regions;
   const approved = candidate.approvedRegions;
+  const maskDrafts = candidate.maskDrafts ??= new Map();
   const retry = byId('retryPendingRegions');
   const engineSelects = new Map();
   const notes = new Map();
+  const smallTextModes = new Map();
   const perRegionButtons = [];
   const update = () => {
     byId('regionReviewStatus').textContent = (regions.length - approved.size) + ' para regenerar · ' + approved.size + ' para conservar';
-    retry.textContent = 'Regenerar selección (' + (regions.length - approved.size) + ')';
+    retry.textContent = 'Regenerar secciones seleccionadas (' + (regions.length - approved.size) + ')';
     retry.disabled = approved.size === regions.length || isBusy;
     byId('editPendingRegions').disabled = retry.disabled;
     for (const button of perRegionButtons) button.disabled = isBusy;
@@ -726,19 +749,33 @@ function openRegionReview(run, candidate) {
     engineRow.className = 'region-engine-row';
     const engineSelect = document.createElement('select');
     engineSelect.className = 'region-engine-select';
-    for (const [value, text] of [['baidu', 'Unlimited-SVG (complejos o degradados)'], ['potrace', 'Potrace (tinta plana)']]) {
+    for (const [value, text] of [['baidu', 'Unlimited-SVG (complejos o degradados)'], ['potrace', 'Potrace (tinta plana)'], ['vtracer', 'VTracer local'], ['font-fit', 'Tipografía local · ajustar fuente']]) {
       const option = document.createElement('option');
       option.value = value;
       option.textContent = text;
       engineSelect.append(option);
     }
+    for (const [provider, label, ready] of [
+      ['codex', 'Codex CLI', engineAvailability.codex_cli_ready],
+      ['openai', 'OpenAI API', engineAvailability.openai_api_ready],
+    ]) {
+      if (!ready) continue;
+      const group = document.createElement('optgroup');
+      group.label = label + ' · envía el recorte a OpenAI';
+      const models = new Map((engineAvailability.openai_models || []).map(model => [model.id, model.label]));
+      if (modelSelect.value) models.set(modelSelect.value, modelSelect.selectedOptions[0]?.textContent || modelSelect.value);
+      for (const [id, name] of models) group.append(new Option(name, provider + ':' + id));
+      engineSelect.append(group);
+    }
     engineSelect.value = region.engine_hint || byId('pendingRegionEngine').value;
     engineSelects.set(region.index, engineSelect);
-    engineRow.append('Motor para esta región: ', engineSelect);
+    engineRow.append('Elige cómo regenerar esta región: ', engineSelect);
     if (region.engine_hint) {
       const hint = document.createElement('p');
       hint.className = 'region-engine-hint';
-      hint.textContent = region.engine_hint === 'potrace'
+      hint.textContent = region.small_text
+        ? 'Texto pequeño detectado. Prueba Tipografía local con el texto exacto, Potrace o elige un modelo CLI/API y activa «Texto pequeño · identificar fuente».'
+        : region.engine_hint === 'potrace'
         ? 'Sugerencia: tinta plana detectada; Potrace conserva contornos exactos sin reinterpretar.'
         : 'Sugerencia: contenido complejo o degradados; Unlimited-SVG suele fidelizar mejor.';
       card.append(hint);
@@ -748,16 +785,40 @@ function openRegionReview(run, candidate) {
     const instructionsInput = document.createElement('textarea');
     instructionsInput.rows = 2;
     instructionsInput.maxLength = 400;
-    instructionsInput.placeholder = 'Opcional: qué debe ajustar Qwen4 en esta máscara. Ej.: incluye el borde blanco completo de la P.';
-    instructionsInput.setAttribute('aria-label', 'Instrucciones para Qwen4 de la región ' + (region.index + 1));
+    instructionsInput.placeholder = 'Opcional. Para CLI o API, escribe el texto exacto entre comillas e indica el estilo. Para motores locales, describe el ajuste del recorte.';
+    instructionsInput.setAttribute('aria-label', 'Instrucciones de la región ' + (region.index + 1));
     notes.set(region.index, instructionsInput);
-    instructionsLabel.append('Instrucciones para Qwen4 (esta máscara): ', instructionsInput);
+    instructionsLabel.append('Instrucciones de la región: ', instructionsInput);
+    const typographyLabel = document.createElement('label');
+    const typography = document.createElement('input');
+    typography.type = 'checkbox';
+    typographyLabel.append(typography, ' Texto pequeño · identificar fuente');
+    const updateTypography = () => {
+      typographyLabel.hidden = !/^(codex|openai):/.test(engineSelect.value);
+      if (typographyLabel.hidden) typography.checked = false;
+      instructionsInput.maxLength = typography.checked ? 389 : 400;
+    };
+    typographyLabel.style.display = 'none';
+    const normalHint = instructionsInput.placeholder;
+    const showTypography = () => {
+      const fit = engineSelect.value === 'font-fit';
+      instructionsLabel.firstChild.textContent = fit ? 'Texto exacto que debe aparecer en esta región' : 'Instrucciones de la región';
+      instructionsInput.placeholder = fit ? 'Ejemplo: Better Ingredients. Better Pizza.' : normalHint;
+      instructionsInput.setCustomValidity('');
+      updateTypography();
+      typographyLabel.style.display = typographyLabel.hidden ? 'none' : '';
+    };
+    engineSelect.addEventListener('change', showTypography);
+    typography.addEventListener('change', updateTypography);
+    showTypography();
+    smallTextModes.set(region.index, typography);
+
     const actions = document.createElement('div');
     actions.className = 'region-review-actions';
     const regenOne = document.createElement('button');
     regenOne.type = 'button';
     regenOne.className = 'primary-button';
-    regenOne.textContent = 'Regenerar esta región + SVG completo';
+    regenOne.textContent = 'Regenerar solo esta sección';
     regenOne.onclick = () => submitRetry(new Set([region.index]));
     const editOne = document.createElement('button');
     editOne.type = 'button';
@@ -768,57 +829,93 @@ function openRegionReview(run, candidate) {
       dialog.close();
       openRegionEditor({
         source: previewUrl,
-        regions: [shapeOnly(region)],
+        regions: maskDrafts.get(String(region.index)) ?? [shapeOnly(region)],
         locked: regions.filter(other => other.index !== region.index).map(shapeOnly),
         exact: 0,
         message: 'Ajusta solo la máscara de la región ' + (region.index + 1) + '. El resto queda protegido.',
         applyLabel: 'Regenerar con esta máscara', skipLabel: 'Volver a la revisión',
-        onApply: edited => submitRetry(
-          new Set(pendingIndices),
-          new Map(edited.slice(0, pendingIndices.length).map((editedRegion, position) => [pendingIndices[position], editedRegion])),
-        ),
-        onSkip: () => openRegionReview(run, candidate),
+        onApply: edited => {
+          maskDrafts.set(String(region.index), edited);
+          submitRetry(
+            new Set(pendingIndices),
+            new Map(pendingIndices.map((index, position) => [index, edited.length === pendingIndices.length ? edited[position] : null])),
+          );
+        },
+        onSkip: edited => {
+          maskDrafts.set(String(region.index), edited);
+          openRegionReview(run, candidate);
+        },
       });
     };
     actions.append(regenOne, editOne);
     perRegionButtons.push(regenOne, editOne);
-    card.append(heading, pair, label, engineRow, instructionsLabel, actions);
+    const howto = document.createElement('p');
+    howto.className = 'field-help';
+    howto.textContent = 'Texto pequeño: elige Tipografía local, escribe exactamente lo que dice la imagen y pulsa «Regenerar solo esta sección». Para formas o ilustraciones, usa Unlimited-SVG. Potrace funciona mejor con tintas planas.';
+    howto.hidden = engineSelect.value !== 'font-fit';
+    engineSelect.addEventListener('change', () => { howto.hidden = engineSelect.value !== 'font-fit'; });
+    card.append(heading, pair, label, engineRow, howto, typographyLabel, instructionsLabel, actions);
     return card;
   }));
-  const shapeOnly = ({shape, points, id, margin}) => ({shape, points, ...(id ? {id} : {}), ...(margin != null ? {margin} : {})});
-  const submitRetry = (pending, overrides = new Map()) => {
+  const shapeOnly = ({shape, points, id, margin, text_region}) => ({shape, points, ...(text_region ? {text_region} : {}), ...(id ? {id} : {}), ...(margin != null ? {margin} : {})});
+  const submitRetry = (pending, overrides = new Map(), layout = null) => {
     if (finishedDirected !== run) return;
     if (isBusy) return showError('Hay una generación en curso; espera a que termine para regenerar.');
-    if (!pending.size) return;
+    if (!pending.size && !layout) return;
+    if ([...overrides.values()].some(region => !region)) {
+      showError('Edita una máscara por sección seleccionada para poder regenerarla.');
+      return;
+    }
+    const entries = layout || regions.map(region => ({
+      original: region.index, mask: overrides.get(region.index) ?? shapeOnly(region),
+    }));
+    const nextPending = new Set();
+    const keep = [];
+    entries.forEach(({original}, index) => {
+      if (original == null || pending.has(original)) nextPending.add(index);
+      else keep.push(original);
+    });
+    for (const index of nextPending) {
+      const original = entries[index].original;
+      if (engineSelects.get(original)?.value !== 'font-fit') continue;
+      const field = notes.get(original);
+      const literal = field.value.trim();
+      field.setCustomValidity(!literal || literal.includes('\n') ? 'Escribe el texto exacto de una sola línea.' : '');
+      field.oninput = () => field.setCustomValidity('');
+      if (!field.reportValidity()) return;
+    }
     if (dialog.open) dialog.close();
     comparison = run;
     finishedDirected = null;
     run.stopped = false;
     run.phase = 'generate';
+    run.regionDraft = { pending: nextPending, candidate };
     run.label = 'Baidu por partes · revisión ' + (++run.attemptCount);
     run.currentCard = createBatchCard('baidu-qwen', run.label);
-    run.currentCard.score.textContent = 'Regenerando ' + pending.size + ' de ' + regions.length + ' regiones…';
+    run.currentCard.score.textContent = 'Regenerando ' + nextPending.size + ' de ' + entries.length + ' regiones…';
     setBusy(true);
     byId('judgeBatch').hidden = true;
     byId('reviewLatestRegions').hidden = true;
     const globalEngine = byId('pendingRegionEngine').value;
     const engines = {};
     const instructions = {};
-    let anyBaidu = false;
-    for (const index of pending) {
-      const select = engineSelects.get(index);
+    for (const index of nextPending) {
+      const original = entries[index].original;
+      const select = engineSelects.get(original);
       const value = select ? select.value : globalEngine;
-      if (value === 'baidu') anyBaidu = true;
-      if (value !== globalEngine) engines[index] = value;
-      const text = (notes.get(index)?.value || '').trim();
-      if (text) instructions[index] = text;
+      engines[index] = value;
+      const text = (notes.get(original)?.value || '').trim();
+      const manuallyEdited = Boolean(layout) || overrides.has(original);
+      const cloud = /^(codex|openai):/.test(value);
+      if (cloud && smallTextModes.get(original)?.checked) instructions[index] = 'SMALL_TEXT:' + text.slice(0,389);
+      else if (text && (!manuallyEdited || cloud || value === 'font-fit')) instructions[index] = text;
     }
     void submitDirected('baidu-qwen', {
       directed: 'true',
-      approved_regions: JSON.stringify(regions.map(region => overrides.get(region.index) ?? shapeOnly(region))),
+      approved_regions: JSON.stringify(entries.map(entry => entry.mask)),
       region_source_id: candidate.id,
-      keep_region_indices: JSON.stringify(regions.map(region => region.index).filter(index => !pending.has(index))),
-      region_retry_engine: anyBaidu ? globalEngine : 'potrace',
+      keep_region_indices: JSON.stringify(keep),
+      region_retry_engine: 'potrace',
       ...(Object.keys(engines).length ? { region_retry_engines: JSON.stringify(engines) } : {}),
       ...(Object.keys(instructions).length ? { region_instructions: JSON.stringify(instructions) } : {}),
     });
@@ -827,17 +924,37 @@ function openRegionReview(run, candidate) {
   byId('editPendingRegions').onclick = () => {
     const kept = regions.filter(region => approved.has(region.index)).map(shapeOnly);
     const pendingRegions = regions.filter(region => !approved.has(region.index));
-    const pendingIndices = pendingRegions.map(region => region.index);
+    const draftKey = pendingRegions.map(region => region.index).join(",");
+    const editingIds = new Map(pendingRegions.map(region => [region.index, region.id || 'edit-region-' + region.index]));
     dialog.close();
     openRegionEditor({
-      source: previewUrl, regions: pendingRegions.map(shapeOnly), locked: kept, exact: 0,
+      source: previewUrl, regions: maskDrafts.get(draftKey) ?? pendingRegions.map(region => ({...shapeOnly(region), id: editingIds.get(region.index)})), locked: kept, exact: 0,
       message: 'Ajusta las máscaras seleccionadas. Las regiones verdes están protegidas.',
-      applyLabel: 'Regenerar con estos recortes', skipLabel: 'Volver a la revisión',
-      onApply: edited => submitRetry(
-        new Set(pendingIndices),
-        new Map(edited.slice(0, pendingIndices.length).map((editedRegion, position) => [pendingIndices[position], editedRegion])),
-      ),
-      onSkip: () => openRegionReview(run, candidate),
+      applyLabel: 'Regenerar todas las regiones editadas', skipLabel: 'Volver a la revisión',
+      onApply: edited => {
+        maskDrafts.set(draftKey, edited);
+        const geometry = region => JSON.stringify([region.shape, region.points, region.margin ?? .008]);
+        const remaining = new Set(pendingRegions);
+        const layout = regions.filter(region => approved.has(region.index))
+          .map(region => ({original: region.index, mask: shapeOnly(region)}));
+        const modified = new Set();
+        for (const mask of edited) {
+          const original = [...remaining].find(region => editingIds.get(region.index) === mask.id)
+            || [...remaining].find(region => geometry(region) === geometry(mask));
+          if (original) remaining.delete(original);
+          if (original && geometry(original) !== geometry(mask)) modified.add(original.index);
+          layout.push({original: original?.index, mask: original && !modified.has(original.index) ? shapeOnly(original) : mask});
+        }
+        if (!modified.size && !layout.some(entry => entry.original == null)) {
+          openRegionReview(run, candidate);
+          return showError(remaining.size ? 'Añade o modifica una máscara para previsualizar la regeneración.' : 'Todavía no hay cambios en las máscaras.');
+        }
+        submitRetry(modified, new Map(), layout);
+      },
+      onSkip: edited => {
+        maskDrafts.set(draftKey, edited);
+        openRegionReview(run, candidate);
+      },
     });
   };
   update();
@@ -896,25 +1013,107 @@ function handleDirected(job) {
   if (run.phase === 'generate') {
     const result = job.result;
     if (!result || result.format === 'png') {
+      const failedDraft = run.regionDraft;
+      run.regionDraft = null;
       row.textContent = `${run.label} · ${job.error || 'Sin SVG válido'}`;
       run.currentCard.score.textContent = "Sin SVG";
       run.currentCard.detail.textContent = row.textContent;
+      if (failedDraft) {
+        const retry = document.createElement('button');
+        retry.className = 'secondary-button';
+        retry.textContent = 'Volver a las secciones';
+        retry.onclick = () => { if (!isBusy) openRegionReview(run, failedDraft.candidate); };
+        run.currentCard.card.append(retry);
+      }
       return finishGeneration(run);
     }
     const card = run.currentCard;
+    for (const part of result.parts_report || []) {
+      const line = document.createElement('p');
+      const pct = value => Math.round(value * 100) + '%';
+      line.textContent = 'Región ' + (part.id+1) + ' · ' + (part.engine || 'Falló') +
+        (part.engine === 'tipografia' ? ' · ' + part.font : '') +
+        ' · ' + part.attempts.length + (part.attempts.length === 1 ? ' intento · ' : ' intentos · ') + part.seconds + ' s' +
+        (part.engine ? ' · IoU ' + pct(part.iou) + ' · F1 ' + pct(part.f1) + ' · cobertura ' + pct(part.coverage) +
+        (part.holes ? ' · huecos conservados' : ' · cambiaron los huecos') : '') +
+        ' · mínimo ' + pct(part.threshold) + (part.accepted ? ' · Aceptada' : ' · Revisar');
+      card.card.append(line);
+    }
     const candidate = { id: job.id, label: run.label, result, card };
+    const draft = run.regionDraft;
+    run.regionDraft = null;
+    if (draft) {
+      const review = document.createElement('div');
+      const changed = result.regions?.filter(region => draft.pending.has(region.index)) || [];
+      for (const region of changed) {
+        const title = document.createElement('p');
+        title.textContent = 'Región ' + (region.index + 1) + (region.failed ? ' · Falló la prueba' : ' · Original y prueba');
+        const pair = document.createElement('div');
+        pair.className = 'region-review-pair';
+        for (const [url, alt] of [[region.reference_url, 'Original'], [region.preview_url, 'Prueba']]) {
+          if (alt === 'Prueba' && region.failed) continue;
+          const img = document.createElement('img');
+          img.src = url;
+          img.alt = alt;
+          pair.append(img);
+        }
+        review.append(title, pair);
+      }
+      const apply = document.createElement('button');
+      apply.className = 'primary-button';
+      apply.type = 'button';
+      apply.textContent = 'Aplicar al SVG completo';
+      apply.disabled = !changed.length || changed.some(region => region.failed) || Boolean(result.vector_issues?.length);
+      const discard = document.createElement('button');
+      discard.className = 'secondary-button';
+      discard.type = 'button';
+      discard.textContent = 'Descartar prueba';
+      apply.onclick = () => {
+        if (isBusy || finishedDirected !== run) return;
+        review.remove();
+        row.remove();
+        comparison = run;
+        finishedDirected = null;
+        handleDirected(job);
+        showCandidate(result);
+      };
+      discard.onclick = () => { card.card.remove(); row.remove(); };
+      const retrySection = document.createElement('button');
+      retrySection.className = 'secondary-button';
+      retrySection.type = 'button';
+      retrySection.textContent = 'Volver a regenerar una sección';
+      retrySection.onclick = () => {
+        if (isBusy || finishedDirected !== run) return;
+        discard.click();
+        const revision = {
+          ...draft.candidate, id: job.id, result, maskDrafts: new Map(),
+          approvedRegions: new Set(result.regions.filter(region =>
+            !region.failed && !draft.pending.has(region.index)).map(region => region.index)),
+        };
+        openRegionReview(run, revision);
+        const first = changed[0]?.index;
+        if (first != null) byId('regionReviewCards').children[first]?.scrollIntoView({block: 'nearest'});
+      };
+      review.append(apply, retrySection, discard);
+      card.card.append(review);
+      card.score.textContent = 'Prueba de regiones pendiente de aplicar';
+      return finishDirected('Revisa las regiones regeneradas antes de aplicarlas al SVG.', false);
+    }
+
     if (result.regions?.length) {
       candidate.approvedRegions = new Set(result.regions.filter(region => !region.failed).map(region => region.index));
       const reviewRegions = document.createElement('button');
       reviewRegions.type = 'button';
       reviewRegions.className = 'secondary-button';
-      reviewRegions.textContent = 'Corregir regiones de esta versión';
+      reviewRegions.textContent = 'Regenerar por secciones';
       reviewRegions.onclick = () => openRegionReview(run, candidate);
       card.card.append(reviewRegions);
     }
     card.image.src = result.comparison_candidate_url || result.preview_png_url;
     card.image.hidden = false;
-    card.score.textContent = 'Similitud automática de píxeles · ' + (result.similarity ?? '—') + '/100';
+    card.score.textContent = result.parts_report
+      ? result.parts_report.filter(part => part.accepted).length + ' de ' + result.parts_report.length + ' regiones aceptadas'
+      : 'Similitud automática de píxeles · ' + (result.similarity ?? '—') + '/100';
     if (result.vector_issues?.length) {
       card.detail.textContent = 'SVG con limitaciones · ' + result.vector_issues.join(', ');
       const sourceDownload = document.createElement('a');
@@ -1086,6 +1285,7 @@ async function nextComparisonAttempt() {
   form.append('background', byId('backgroundSelect').value);
   form.append('engine', engine);
   form.append('exact_regions', byId('baiduExact').value);
+  form.append('segmentation_intent', byId('segmentationIntent').value.trim());
   form.append('compare', 'true');
   if (engine === 'imagegen') form.append('imagegen_instructions', comparison.imagegenInstructions);
   if (engine === 'color-mask') form.append('mask_color', comparison.maskColor);
@@ -1139,10 +1339,48 @@ function recordComparisonAttempt(job) {
   window.setTimeout(nextComparisonAttempt, 350);
 }
 
+async function answerFit(job) {
+  const dialog = byId('fitDialog');
+  const fields = byId('fitFields');
+  const q = job.question;
+  fields.replaceChildren();
+  byId('fitTitle').textContent = q.texts ? 'Confirma cada línea de texto' :
+    'Región ' + (q.region+1) + ' · ' + (q.score < 0 ? 'Intento fallido' : Math.round(q.score*100) + '% de ajuste');
+  for (const [id, value] of Object.entries(q.texts || {})) {
+    const label = document.createElement('label');
+    const input = document.createElement('input');
+    input.name = id;
+    input.required = true;
+    input.maxLength = 400;
+    input.value = value;
+    input.className = 'select-control';
+    label.append('Región ' + (Number(id)+1), input);
+    fields.append(label);
+  }
+  byId('fitYes').textContent = q.texts ? 'Confirmar y generar' : 'Probar ' + q.engine;
+  byId('fitNo').textContent = q.texts ? 'Cancelar' : 'Conservar el mejor intento';
+  const allow = await new Promise(resolve => {
+    byId('fitForm').onsubmit = event => { event.preventDefault(); resolve(true); };
+    byId('fitNo').onclick = () => resolve(false);
+    dialog.oncancel = () => resolve(false);
+    dialog.showModal();
+  });
+  dialog.close();
+  if (!allow && q.texts) {
+    await fetch('/api/jobs/' + job.id + '/cancel', {method:'POST'});
+    return;
+  }
+  const body = q.texts ? Object.fromEntries(new FormData(byId('fitForm'))) : {allow};
+  await parseResponse(await fetch('/api/jobs/' + job.id + '/answer', {
+    method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)
+  }));
+}
+
 async function pollJob(jobId) {
   if (!activeJobId || activeJobId !== jobId) return;
   try {
     const job = await parseResponse(await fetch(`/api/jobs/${jobId}`, { cache: 'no-store' }));
+    if (job.question) await answerFit(job);
     const pct = Math.max(0, Math.min(100, Number(job.progress) || 0));
     const estimated = job.progress_is_estimate;
     const progressTrack = byId('progressTrack');
@@ -1375,7 +1613,7 @@ function updateInitialEngines() {
   const choices = byId('engineChoices');
   const checked = new Set(Array.from(choices.querySelectorAll('input:checked'), input => input.value));
   const explicit = new Set(Array.from(choices.querySelectorAll('input[data-explicit]'), input => input.value));
-  if (!choices.children.length) checked.add('baidu-direct');
+  if (!choices.children.length) checked.add('decompose');
   choices.replaceChildren(...directedOptions({
     engines: DIRECTED_ROUTES, allowCloud: byId('directedCloud').checked,
   }).map(([id, name]) => {
@@ -1393,12 +1631,20 @@ function updateInitialEngines() {
 }
 
 function updateAllEngines() {
+  const selected = new Set(Array.from(byId('engineChoices').querySelectorAll('input:checked'), el => el.value));
+  byId('fitSettings').hidden = !selected.has('decompose') && !selected.has('font-fit');
+  byId('splitSettings').hidden = !selected.has('decompose');
+  const hideMasks = !byId('fitSettings').hidden && !selected.has('baidu-qwen');
+  byId('maskOptions').hidden = hideMasks;
+  byId('previewRegionsButton').hidden = hideMasks;
   byId('allEngines').checked = Array.from(byId('engineChoices').querySelectorAll('input')).every(input => input.checked);
 }
 byId('engineChoices').addEventListener('change', event => {
   event.target.dataset.explicit = 'true';
+  const automatic = byId('engineChoices').querySelector('input[value="decompose"]');
+  if (event.target.checked && !automatic.dataset.explicit) automatic.checked = false;
   const defaultDirect = byId('engineChoices').querySelector('input[value="baidu-direct"]');
-  if (event.target.value === 'baidu-qwen' && event.target.checked && !defaultDirect.dataset.explicit) {
+  if (['baidu-qwen','decompose','font-fit'].includes(event.target.value) && event.target.checked && !defaultDirect.dataset.explicit) {
     defaultDirect.checked = false;
   }
   updateAllEngines();
@@ -1412,9 +1658,18 @@ byId('allEngines').addEventListener('change', event => {
 updateInitialEngines();
 byId('directedCloud').addEventListener('change', updateInitialEngines);
 byId('previewRegionsButton').addEventListener('click', previewRegions);
-byId('baiduExact').addEventListener('change', () => {
+byId('segmentationIntent').addEventListener('input', () => {
   byId('regionPlanStatus').hidden = !currentRegionPlan();
 });
+byId('baiduExact').addEventListener('change', event => {
+  if (Number(event.target.value) > 0) {
+    const segmented = byId('engineChoices').querySelector('input[value="baidu-qwen"]');
+    segmented.checked = true;
+    segmented.dispatchEvent(new Event('change', {bubbles: true}));
+  }
+  byId('regionPlanStatus').hidden = !currentRegionPlan();
+});
+byId('allEngines').addEventListener('change', updateAllEngines);
 byId('directButton').addEventListener('click', () => startDirected());
 recommendButton.addEventListener('click', async () => {
   if (!file || isBusy) return;
