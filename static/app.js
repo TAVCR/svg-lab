@@ -133,6 +133,8 @@ function setBusy(value) {
   byId('directButton').disabled = value || !file;
   byId('previewRegionsButton').disabled = value || !file;
   byId('directedCloud').disabled = value;
+  byId('directedApi').disabled = value || !engineAvailability.openai_api_ready;
+  byId('directedApiModel').disabled = value || !engineAvailability.openai_api_ready;
   byId('initialEngine').disabled = value;
   recommendButton.disabled = value || !file;
   byId('recommendationAnalyst').disabled = value;
@@ -484,9 +486,18 @@ const DIRECTED_ROUTES = [
   ['vtracer', 'VTracer local'],
   ['qwen', 'Qwen4 local (evaluación)'],
   ['omnisvg', 'OmniSVG 1.1 4B local'],
+  ['openai', 'OpenAI API'],
   ['codex', 'Sol por Codex CLI'],
   ['codex-astra', 'Astra por Codex CLI'],
 ];
+
+function directedEngineLabel(id) {
+  if (id === 'openai') {
+    const model = byId('directedApiModel').selectedOptions[0]?.textContent || byId('directedApiModel').value;
+    return model ? `OpenAI API · ${model}` : 'OpenAI API';
+  }
+  return DIRECTED_ROUTES.find(([engine]) => engine === id)?.[1] || id;
+}
 
 function currentRegionPlan() {
   return savedRegionPlan?.file === file && savedRegionPlan.exact === byId('baiduExact').value
@@ -605,6 +616,7 @@ async function startDirected(selectedEngines) {
     directed: true, phase: 'generate', stopped: false, best: null, bestReviewed: null, reviews: [],
     attemptCount: 0, engines: DIRECTED_ROUTES,
     allowCloud: byId('directedCloud').checked,
+    allowApi: byId('directedApi').checked && engineAvailability.openai_api_ready,
   };
   byId('compareReferenceImage').src = previewUrl;
   byId('compareReference').hidden = false;
@@ -621,6 +633,7 @@ async function submitDirected(engine, fields = {}) {
   const form = new FormData();
   form.append('file', file, file.name);
   form.append('engine', engine);
+  if (engine === 'openai') form.append('model', byId('directedApiModel').value || modelSelect.value);
   if (engine === 'decompose') {
     form.set('font_threshold', String(byId('fontThreshold').valueAsNumber / 100));
     form.set('fit_threshold', String(byId('fitThreshold').valueAsNumber / 100));
@@ -649,7 +662,11 @@ async function submitDirected(engine, fields = {}) {
 }
 
 function directedOptions(run) {
-  return run.engines.filter(([id]) => run.allowCloud || !id.startsWith('codex'));
+  return run.engines.filter(([id]) => {
+    if (id.startsWith('codex') && !run.allowCloud) return false;
+    if (id === 'openai' && (!run.allowApi || !engineAvailability.openai_api_ready)) return false;
+    return true;
+  });
 }
 
 async function explainComparison(result, target) {
@@ -688,7 +705,8 @@ function directedNext(selected = "baidu-direct") {
   const run = comparison;
   if (!run?.directed || run.stopped) return;
   byId('rejectResult').disabled = true;
-  const [engine, label] = directedOptions(run).find(([id]) => id === selected);
+  const [engine] = directedOptions(run).find(([id]) => id === selected);
+  const label = directedEngineLabel(engine);
   run.currentCard = run.cards.get(engine);
   run.currentCard.score.textContent = 'Generando…';
   run.attemptCount += 1;
@@ -704,6 +722,9 @@ function directedNext(selected = "baidu-direct") {
   byId('compareSummary').textContent = `Intento ${run.attemptCount} · ${label}`;
   setOutputBadge('Generando', 'running');
   const cloudEngine = engine === 'codex' || engine === 'codex-astra';
+  if (engine === 'openai') {
+    return void submitDirected('openai', { directed: 'true', compare: 'true' });
+  }
   void submitDirected(cloudEngine ? 'codex' : engine, cloudEngine ? {
     model: engine === 'codex-astra' ? 'gpt-6.2-astra' : 'gpt-6.2-sol',
     directed: 'true',
@@ -755,7 +776,7 @@ function createBatchCard(id, titleOverride) {
   const card = document.createElement('article');
   card.className = 'batch-card';
   const title = document.createElement('h3');
-  title.textContent = titleOverride || DIRECTED_ROUTES.find(([engine]) => engine === id)[1];
+  title.textContent = titleOverride || directedEngineLabel(id);
   const image = document.createElement('img');
   image.alt = 'Vista previa de ' + title.textContent;
   image.hidden = true;
@@ -1673,6 +1694,19 @@ async function checkHealth() {
     }));
     if (availableModels.some((model) => model.id === previousModel)) modelSelect.value = previousModel;
     else if (availableModels.some((model) => model.id === data.default_model)) modelSelect.value = data.default_model;
+    const directedModel = byId('directedApiModel');
+    const previousDirectedModel = directedModel.value;
+    directedModel.replaceChildren(...availableModels.map((model) => new Option(model.label, model.id)));
+    if (availableModels.some((model) => model.id === previousDirectedModel)) directedModel.value = previousDirectedModel;
+    else if (availableModels.some((model) => model.id === modelSelect.value)) directedModel.value = modelSelect.value;
+    else if (availableModels.some((model) => model.id === data.default_model)) directedModel.value = data.default_model;
+    byId('directedApi').disabled = !data.openai_api_ready;
+    byId('directedApiModel').disabled = !data.openai_api_ready;
+    byId('directedApiHelp').textContent = data.openai_api_ready
+      ? 'La imagen se enviará a OpenAI solo cuando selecciones este motor. El uso de API puede generar cargos según tu cuenta.'
+      : 'Configura OPENAI_API_KEY en el entorno local para habilitar esta opción. La imagen se enviará a OpenAI solo si seleccionas este motor.';
+    byId('directedApiSettings').hidden = !byId('directedApi').checked;
+    updateInitialEngines();
     byId('engineModelSettings').hidden = !['codex', 'openai'].includes(engineSelect.value);
     byId('modelHelp').textContent = data.openai_models?.length
       ? engineSelect.value === 'codex'
@@ -1729,7 +1763,12 @@ byId('recommendationAnalyst').addEventListener('change', () => {
     ? 'Al recomendar con Sol, la imagen se envía a OpenAI a través de tu sesión de Codex.'
     : 'Qwen4 analiza la referencia en este equipo.';
 });
-modelSelect.addEventListener('change', updateEngineDisclosure);
+modelSelect.addEventListener('change', () => {
+  if (Array.from(byId('directedApiModel').options).some(option => option.value === modelSelect.value)) {
+    byId('directedApiModel').value = modelSelect.value;
+  }
+  updateEngineDisclosure();
+});
 byId('previewBackground').addEventListener('change', (event) => {
   const stage = byId('vectorStage');
   const background = event.target.value;
@@ -1756,6 +1795,7 @@ function updateInitialEngines() {
   if (!choices.children.length) checked.add('decompose');
   choices.replaceChildren(...directedOptions({
     engines: DIRECTED_ROUTES, allowCloud: byId('directedCloud').checked,
+    allowApi: byId('directedApi').checked && engineAvailability.openai_api_ready,
   }).map(([id, name]) => {
     const label = document.createElement('label');
     label.style.display = 'block';
@@ -1764,7 +1804,7 @@ function updateInitialEngines() {
     input.value = id;
     input.checked = checked.has(id);
     if (explicit.has(id)) input.dataset.explicit = 'true';
-    label.append(input, ' ' + name + (id === 'baidu-direct' ? ' (primera opción local)' : ''));
+    label.append(input, ' ' + (id === 'openai' ? directedEngineLabel(id) : name) + (id === 'baidu-direct' ? ' (primera opción local)' : ''));
     return label;
   }));
   updateAllEngines();
@@ -1797,6 +1837,14 @@ byId('allEngines').addEventListener('change', event => {
 });
 updateInitialEngines();
 byId('directedCloud').addEventListener('change', updateInitialEngines);
+byId('directedApi').addEventListener('change', () => {
+  byId('directedApiSettings').hidden = !byId('directedApi').checked;
+  updateInitialEngines();
+});
+byId('directedApiModel').addEventListener('change', () => {
+  if (byId('directedApiModel').value) modelSelect.value = byId('directedApiModel').value;
+  updateInitialEngines();
+});
 byId('previewRegionsButton').addEventListener('click', previewRegions);
 byId('segmentationIntent').addEventListener('input', () => {
   byId('regionPlanStatus').hidden = !currentRegionPlan();
@@ -1912,7 +1960,9 @@ async function reopenSavedResults() {
     byId('compareReport').hidden = false;
     for (const job of results) {
       comparison = run;
-      run.label = DIRECTED_ROUTES.find(([id]) => id === job.requested_engine)?.[1] || job.result.engine;
+      run.label = job.requested_engine === 'openai'
+        ? job.result.engine
+        : directedEngineLabel(job.requested_engine) || job.result.engine;
       run.currentCard = createBatchCard(job.requested_engine, run.label);
       handleDirected(job);
     }
