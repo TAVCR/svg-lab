@@ -296,6 +296,15 @@ def run(app,job_id,parts,size,folder,options,direct=None,approve=None):
                 part['coverage']=lettering.coverage(part['crop'],region)
                 target=np.asarray(part['coverage'])>=128
                 order=['smooth','vtracer','potrace']
+        if original is not None and part['kind']=='texto_fuente' and options['tries']>1:
+            # Font matching can fail for custom lettering. Recover the original
+            # edge coverage before any binary resizing destroys it.
+            pixels=np.asarray(part['crop'])
+            ink=pixels[pixels[:,:,3]>127,:3].astype(float)
+            if len(ink) and np.percentile(np.linalg.norm(ink-np.median(ink,axis=0),axis=1),75)<32:
+                part['coverage']=lettering.coverage(part['crop'],original.crop((x,y,r,b)))
+                target=np.asarray(part['coverage'])>=128
+                order.insert(1,'smooth')
         counts = options.get("preferences", {})
         if counts and len(order)>2:
             category = part.get("role", part["kind"])
@@ -307,7 +316,9 @@ def run(app,job_id,parts,size,folder,options,direct=None,approve=None):
             if app.JOBS[job_id].get('cancel_requested'):
                 raise InterruptedError()
             work=folder/f'auto-{i}-{n}'
-            if direct and (n or ('role' not in part and part['kind']=='compleja')):
+            if n==1 and part['kind']=='texto_fuente' and 'smooth' in order:
+                order.insert(0,order.pop(order.index('smooth')))
+            elif direct and (n or ('role' not in part and part['kind']=='compleja')):
                 direct(part,row,order,work)
             engine=order.pop(0)
             if n and approve and not approve(row,engine):
@@ -333,6 +344,7 @@ def run(app,job_id,parts,size,folder,options,direct=None,approve=None):
                     best=svg
                     part["candidate"]=Image.fromarray(render(svg,w,h))
                     row.update(attempt)
+                    row.pop('font',None)
                     if engine=='tipografia':
                         row['font']=part['font']
                     part['diff']=Image.fromarray(np.stack([target,prediction,prediction],2).astype('uint8')*255)
