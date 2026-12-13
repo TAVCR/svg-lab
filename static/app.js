@@ -1391,6 +1391,12 @@ function handleDirected(job) {
   run.pending.review = review;
   run.pending.card.score.textContent = run.judge + ' · ' + review.quality + '/100 · px ' + (run.pending.result.similarity ?? '—') + '/100';
   run.pending.card.detail.textContent = review.detail;
+  if (review.localized_details?.length) {
+    const locations = document.createElement('p');
+    locations.className = 'field-help';
+    locations.textContent = 'Detalles detectados en la comparación ampliada: ' + review.localized_details.map((item, i) => `${i + 1} (${item.box.join(', ')})`).join(' · ') + '. Coordenadas de la vista de comparación; revisa cada detalle antes de corregir.';
+    run.pending.card.detail.after(locations);
+  }
   const winner = review.winner === 'previous' ? run.bestReviewed : run.pending;
   if (winner) run.bestReviewed = {...winner, verdict: run.feedback, quality: review.winner === 'previous' ? winner.quality : review.quality, accepted: review.accepted};
   reviewBatchNext(run);
