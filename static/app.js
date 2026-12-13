@@ -126,6 +126,7 @@ function formatTime(seconds) {
 }
 
 function setBusy(value) {
+  byId('mode').disabled = value;
   byId('logoLookup').disabled = value;
   isBusy = value;
   generateButton.disabled = value || !file;
@@ -160,7 +161,7 @@ function setBusy(value) {
 
 function clearResult() {
   finishedDirected = null;
-  byId('judgeBatch').hidden = true;
+  byId('judgeSol').hidden = byId('judgeBatch').hidden = true;
   byId('reviewLatestRegions').hidden = true;
   byId('batchGallery').replaceChildren();
   byId('rejectResult').textContent = 'Descartar resultado y probar otro motor';
@@ -369,6 +370,27 @@ function showError(message) {
   errorBox.hidden = false;
 }
 
+async function postJob(form) {
+  const engine = form.get('engine');
+  const remote = ['gemini','anthropic','openai','imagegen','codex','review-sol','recommend-sol'].includes(engine)
+    || ['region_retry_engines','region_retry_engine'].some(key => /(?:codex|openai|gemini|anthropic):/.test(form.get(key) || ''));
+  if (remote) {
+    if (byId('mode').value === 'local') throw Error('Activa el modo híbrido o experimental para usar IA externa.');
+    const provider = engine === 'baidu-qwen'
+      ? [...new Set(Object.values(JSON.parse(form.get('region_retry_engines') || '{}')).filter(x=>x.includes(':')).map(x=>x.split(':')[0]))].join(', ')
+      : ({gemini:'Google Gemini', anthropic:'Anthropic'})[engine] || 'OpenAI';
+    const message = document.documentElement.lang === 'en'
+      ? 'Send the image, selected crops or comparison to OpenAI for this job? API charges may apply.'
+      : '¿Enviar la imagen, los recortes elegidos o la comparación a OpenAI para este trabajo? La API puede generar cargos.';
+    if (!window.confirm(engine + ' · ' + message.replace('OpenAI',provider))) throw Error('Envío cancelado');
+    form.set('cloud_consent','true');
+    byId('privacyTitle').textContent = provider;
+  }
+  if (!remote) byId('privacyTitle').textContent = 'Sin envío a la nube';
+  byId('privacyDetail').textContent = engine;
+  return fetch('/api/jobs', {method:'POST', body:form});
+}
+
 async function parseResponse(response) {
   const data = await response.json().catch(() => ({}));
   if (!response.ok) throw new Error(data.detail || `Error ${response.status}`);
@@ -398,7 +420,7 @@ async function startGeneration() {
     if (engineSelect.value === 'imagegen') form.append('imagegen_instructions', byId('imagegenInstructions').value.trim());
     if (engineSelect.value === 'color-mask') form.append('mask_color', byId('maskColor').value);
     form.append('model', modelSelect.value);
-    const job = await parseResponse(await fetch('/api/jobs', { method: 'POST', body: form }));
+    const job = await parseResponse(await postJob(form));
     activeJobId = job.id;
     await pollJob(job.id);
   } catch (error) {
@@ -635,6 +657,7 @@ async function submitDirected(engine, fields = {}) {
   form.append('engine', engine);
   if (engine === 'openai') form.append('model', byId('directedApiModel').value || modelSelect.value);
   if (engine === 'decompose') {
+    if (byId('learnLocal').checked) form.set('preferences', localStorage.getItem('svg-engine-counts') || '{}');
     form.set('font_threshold', String(byId('fontThreshold').valueAsNumber / 100));
     form.set('fit_threshold', String(byId('fitThreshold').valueAsNumber / 100));
     form.set('fit_tries', byId('fitTries').value);
@@ -648,7 +671,7 @@ async function submitDirected(engine, fields = {}) {
   form.append('compare', 'true');
   Object.entries(fields).forEach(([key, value]) => form.append(key, value));
   try {
-    const job = await parseResponse(await fetch('/api/jobs', { method: 'POST', body: form }));
+    const job = await parseResponse(await postJob(form));
     if (comparison !== run || run.stopped) {
       await fetch(`/api/jobs/${job.id}/cancel`, { method: 'POST' });
       if (comparison === run) finishDirected('Flujo detenido.');
@@ -663,8 +686,9 @@ async function submitDirected(engine, fields = {}) {
 
 function directedOptions(run) {
   return run.engines.filter(([id]) => {
+    if (['codex','codex-astra','openai','gemini','anthropic'].includes(id) && byId('mode').value !== 'lab') return false;
     if (id.startsWith('codex') && !run.allowCloud) return false;
-    if (id === 'openai' && (!run.allowApi || !engineAvailability.openai_api_ready)) return false;
+    if (id === 'openai' && !run.allowApi) return false;
     return true;
   });
 }
@@ -705,7 +729,7 @@ function directedNext(selected = "baidu-direct") {
   const run = comparison;
   if (!run?.directed || run.stopped) return;
   byId('rejectResult').disabled = true;
-  const [engine] = directedOptions(run).find(([id]) => id === selected);
+  const engine = selected;
   const label = directedEngineLabel(engine);
   run.currentCard = run.cards.get(engine);
   run.currentCard.score.textContent = 'Generando…';
@@ -722,9 +746,7 @@ function directedNext(selected = "baidu-direct") {
   byId('compareSummary').textContent = `Intento ${run.attemptCount} · ${label}`;
   setOutputBadge('Generando', 'running');
   const cloudEngine = engine === 'codex' || engine === 'codex-astra';
-  if (engine === 'openai') {
-    return void submitDirected('openai', { directed: 'true', compare: 'true' });
-  }
+
   void submitDirected(cloudEngine ? 'codex' : engine, cloudEngine ? {
     model: engine === 'codex-astra' ? 'gpt-6.2-astra' : 'gpt-6.2-sol',
     directed: 'true',
@@ -740,6 +762,7 @@ function finishDirected(message, approved = false) {
   finishComparison(message);
   byId('rejectResult').hidden = true;
   byId('judgeBatch').hidden = !finishedDirected.candidates.length;
+  byId('judgeSol').hidden = byId('judgeBatch').hidden || !engineAvailability.codex_cli_ready || byId('mode').value === 'local';
   const latestRegions = [...finishedDirected.candidates].reverse().find(candidate => candidate.result.regions?.length);
   const reviewRegions = byId('reviewLatestRegions');
   reviewRegions.hidden = !latestRegions;
@@ -755,7 +778,7 @@ function finishDirected(message, approved = false) {
     byId('progressCaption').textContent = accepted ? 'SVG listo para descargar.' : 'Revisa el detalle de cada región antes de descargar.';
     return;
   }
-  if (hasResult) setOutputBadge(approved ? 'Revisado por Sol' : 'Requiere revisión', approved ? 'ready' : 'error');
+  if (hasResult) setOutputBadge(approved ? '✓ ' + finishedDirected.judge : 'Requiere revisión', approved ? 'ready' : 'error');
 }
 
 function downloadSelectedSvg(result) {
@@ -790,7 +813,7 @@ function createBatchCard(id, titleOverride) {
 
 function finishGeneration(run) {
   if (run.queue.length) return directedNext(run.queue.shift());
-  finishDirected('Generación terminada. Pulsa «Comparar con Sol» para evaluar los SVG.');
+  finishDirected('Generación terminada. Pulsa «Comparar en local» para evaluar los SVG.');
 }
 
 function reviewBatchNext(run) {
@@ -798,8 +821,8 @@ function reviewBatchNext(run) {
   if (!candidate) {
     const winner = run.bestReviewed;
     const message = winner
-      ? 'Resultado elegido por Sol · ' + winner.label + '. ' + winner.verdict
-      : 'Sol no pudo elegir un SVG válido.';
+      ? run.judge + ' · ' + winner.label + '. ' + winner.verdict
+      : 'Evaluación no disponible';
     finishDirected(message, Boolean(winner?.accepted));
     if (winner) winner.card.score.append(run.reviewFailed ? ' · Mejor de los evaluados' : ' · Ganador');
     if (winner) showAttemptReview(winner.label, (run.reviewFailed ? 'Mejor de los evaluados · ' : 'Ganador · ') + winner.quality + '/100', winner.verdict);
@@ -808,20 +831,23 @@ function reviewBatchNext(run) {
   run.pending = candidate;
   run.label = candidate.label;
   run.phase = 'review';
-  byId('compareSummary').textContent = 'Sol está evaluando ' + candidate.label;
-  void submitDirected('review-sol', {candidate_id: candidate.id, incumbent_id: run.bestReviewed?.id || ''});
+  byId('compareSummary').textContent = run.judge + ' · ' + candidate.label;
+  void submitDirected(run.judge === 'Sol' ? 'review-sol' : 'review-local', {candidate_id: candidate.id, incumbent_id: run.bestReviewed?.id || ''});
 }
 
-byId('judgeBatch').onclick = () => {
+byId('judgeBatch').onclick = () => judgeResults(false);
+byId('judgeSol').onclick = () => judgeResults(true);
+function judgeResults(cloud) {
   if (!finishedDirected || isBusy) return;
   comparison = finishedDirected;
   finishedDirected = null;
   comparison.bestReviewed = null;
+  comparison.judge = cloud ? 'Sol' : 'Local';
   comparison.reviewFailed = false;
   comparison.reviewQueue = [...comparison.candidates];
   for (const candidate of comparison.reviewQueue) candidate.card.score.textContent = 'Pendiente de evaluar';
   comparison.stopped = false;
-  byId('judgeBatch').hidden = true;
+  byId('judgeSol').hidden = byId('judgeBatch').hidden = true;
   setBusy(true);
   reviewBatchNext(comparison);
 };
@@ -893,13 +919,16 @@ function openRegionReview(run, candidate) {
       ['codex', 'Codex CLI', engineAvailability.codex_cli_ready],
       ['openai', 'OpenAI API', engineAvailability.openai_api_ready],
     ]) {
-      if (!ready) continue;
+      if (!ready || byId('mode').value === 'local') continue;
       const group = document.createElement('optgroup');
       group.label = label + ' · envía el recorte a OpenAI';
       const models = new Map((engineAvailability.openai_models || []).map(model => [model.id, model.label]));
       if (modelSelect.value) models.set(modelSelect.value, modelSelect.selectedOptions[0]?.textContent || modelSelect.value);
       for (const [id, name] of models) group.append(new Option(name, provider + ':' + id));
       engineSelect.append(group);
+    }
+    for (const [provider, model] of Object.entries(byId('mode').value === 'local' ? {} : engineAvailability.vision_providers || {})) {
+      engineSelect.append(new Option(provider + ' API · ' + model, provider + ':' + model));
     }
     engineSelect.value = region.engine_hint || byId('pendingRegionEngine').value;
     engineSelects.set(region.index, engineSelect);
@@ -928,7 +957,7 @@ function openRegionReview(run, candidate) {
     typography.type = 'checkbox';
     typographyLabel.append(typography, ' Texto pequeño · identificar fuente');
     const updateTypography = () => {
-      typographyLabel.hidden = !/^(codex|openai):/.test(engineSelect.value);
+      typographyLabel.hidden = !/^(codex|openai|gemini|anthropic):/.test(engineSelect.value);
       if (typographyLabel.hidden) typography.checked = false;
       instructionsInput.maxLength = typography.checked ? 389 : 400;
     };
@@ -1028,7 +1057,7 @@ function openRegionReview(run, candidate) {
     run.currentCard = createBatchCard('baidu-qwen', run.label);
     run.currentCard.score.textContent = 'Regenerando ' + nextPending.size + ' de ' + entries.length + ' regiones…';
     setBusy(true);
-    byId('judgeBatch').hidden = true;
+    byId('judgeSol').hidden = byId('judgeBatch').hidden = true;
     byId('reviewLatestRegions').hidden = true;
     const globalEngine = byId('pendingRegionEngine').value;
     const engines = {};
@@ -1040,7 +1069,7 @@ function openRegionReview(run, candidate) {
       engines[index] = value;
       const text = (notes.get(original)?.value || '').trim();
       const manuallyEdited = Boolean(layout) || overrides.has(original);
-      const cloud = /^(codex|openai):/.test(value);
+      const cloud = /^(codex|openai|gemini|anthropic):/.test(value);
       if (cloud && smallTextModes.get(original)?.checked) instructions[index] = 'SMALL_TEXT:' + text.slice(0,389);
       else if (text && (!manuallyEdited || cloud || value === 'font-fit')) instructions[index] = text;
     }
@@ -1289,6 +1318,16 @@ function handleDirected(job) {
       prefer.className = 'secondary-button';
       prefer.textContent = 'Elegir este SVG';
       prefer.addEventListener('click', () => {
+        if (byId('learnLocal').checked && result.parts_report && prefer.getAttribute('aria-pressed') !== 'true') {
+          try {
+            const counts = JSON.parse(localStorage.getItem('svg-engine-counts') || '{}');
+            for (const part of result.parts_report.filter(p => p.accepted)) {
+              const key = [part.role || part.kind, part.engine].join('/');
+              counts[key] = Math.min(10000, (counts[key] || 0) + 1);
+            }
+            localStorage.setItem('svg-engine-counts', JSON.stringify(counts));
+          } catch {}
+        }
         for (const button of byId('batchGallery').querySelectorAll('[aria-pressed]')) {
           button.setAttribute('aria-pressed', String(button === prefer));
           button.textContent = button === prefer ? 'Tu elección' : 'Elegir este SVG';
@@ -1340,17 +1379,17 @@ function handleDirected(job) {
   }
   run.feedback = `${review.detail} ${review.strategy}`.trim();
   run.reviews.push(`${run.label}: ${review.detail}`);
-  row.textContent = `Sol · ${run.feedback}`;
+  row.textContent = `${run.judge} · ${run.feedback}`;
   if (review.preview_url) {
     const link = document.createElement('a');
     link.href = review.preview_url;
     link.target = '_blank';
     link.rel = 'noopener';
-    link.textContent = 'Ver los detalles que revisó Sol';
+    link.textContent = 'Ver comparación ampliada';
     row.append(document.createElement('br'), link);
   }
   run.pending.review = review;
-  run.pending.card.score.textContent = 'Sol · ' + review.quality + '/100';
+  run.pending.card.score.textContent = run.judge + ' · ' + review.quality + '/100 · px ' + (run.pending.result.similarity ?? '—') + '/100';
   run.pending.card.detail.textContent = review.detail;
   const winner = review.winner === 'previous' ? run.bestReviewed : run.pending;
   if (winner) run.bestReviewed = {...winner, verdict: run.feedback, quality: review.winner === 'previous' ? winner.quality : review.quality, accepted: review.accepted};
@@ -1442,7 +1481,7 @@ async function nextComparisonAttempt() {
   if (engine === 'color-mask') form.append('mask_color', comparison.maskColor);
   if (model) form.append('model', model);
   try {
-    const job = await parseResponse(await fetch('/api/jobs', { method: 'POST', body: form }));
+    const job = await parseResponse(await postJob(form));
     activeJobId = job.id;
     if (comparison.stopped) await fetch(`/api/jobs/${job.id}/cancel`, { method: 'POST' });
     await pollJob(job.id);
@@ -1536,7 +1575,7 @@ async function pollJob(jobId) {
     const estimated = job.progress_is_estimate;
     const progressTrack = byId('progressTrack');
     const imagegen = job.stage === 'imagegen';
-    const analysis = ['recommend', 'recommend-sol', 'review-sol', 'plan-baidu'].includes(job.requested_engine);
+    const analysis = ['recommend', 'recommend-sol', 'review-sol', 'review-local', 'plan-baidu'].includes(job.requested_engine);
     const waiting = imagegen || (analysis && job.status === 'running');
     progressTrack.classList.toggle('is-indeterminate', waiting || (estimated && ['generating', 'codex', 'openai'].includes(job.stage) && pct >= 88));
     byId('progressPercent').textContent = waiting ? '—' : `${estimated ? '≈' : ''}${pct}%`;
@@ -1616,7 +1655,7 @@ async function pollJob(jobId) {
       return;
     }
     if (comparison?.directed) {
-      finishDirected('Se interrumpió la conexión durante la dirección de Sol.');
+      finishDirected('Se interrumpió la conexión durante la generación o revisión.');
       return;
     }
     if (comparison) {
@@ -1655,6 +1694,11 @@ async function checkHealth() {
     setupStatus.textContent = 'Codex no disponible o sin sesión';
     const data = await response.json();
     engineAvailability = data;
+    for (const [key, title] of [['gemini','Gemini API'],['anthropic','Claude API']]) {
+      const index = DIRECTED_ROUTES.findIndex(([id]) => id === key);
+      if (index >= 0) DIRECTED_ROUTES.splice(index, 1);
+      if (data.vision_providers?.[key]) DIRECTED_ROUTES.push([key, title + ' · ' + data.vision_providers[key]]);
+    }
     setupStatus.textContent = data.codex_cli_ready ? 'Codex conectado' : 'Codex no disponible o sin sesión';
     byId('solAnalyst').disabled = !data.codex_cli_ready ||
       !data.openai_models?.some((model) => model.id === 'gpt-6.2-sol');
@@ -1706,7 +1750,7 @@ async function checkHealth() {
       ? 'La imagen se enviará a OpenAI solo cuando selecciones este motor. El uso de API puede generar cargos según tu cuenta.'
       : 'Configura OPENAI_API_KEY en el entorno local para habilitar esta opción. La imagen se enviará a OpenAI solo si seleccionas este motor.';
     byId('directedApiSettings').hidden = !byId('directedApi').checked;
-    updateInitialEngines();
+    refreshMode();
     byId('engineModelSettings').hidden = !['codex', 'openai'].includes(engineSelect.value);
     byId('modelHelp').textContent = data.openai_models?.length
       ? engineSelect.value === 'codex'
@@ -1817,7 +1861,7 @@ function updateAllEngines() {
   const hideMasks = !byId('fitSettings').hidden && !selected.has('baidu-qwen');
   byId('maskOptions').hidden = hideMasks;
   byId('previewRegionsButton').hidden = hideMasks;
-  byId('allEngines').checked = Array.from(byId('engineChoices').querySelectorAll('input')).every(input => input.checked);
+  byId('allEngines').checked = Array.from(byId('engineChoices').querySelectorAll('input')).filter(input => !/^(codex|openai|gemini|anthropic)/.test(input.value)).every(input => input.checked);
 }
 byId('engineChoices').addEventListener('change', event => {
   event.target.dataset.explicit = 'true';
@@ -1831,11 +1875,37 @@ byId('engineChoices').addEventListener('change', event => {
 });
 byId('allEngines').addEventListener('change', event => {
   for (const input of byId('engineChoices').querySelectorAll('input')) {
+    if (event.target.checked && /^(codex|openai|gemini|anthropic)/.test(input.value)) continue;
     input.checked = event.target.checked;
     input.dataset.explicit = 'true';
   }
 });
-updateInitialEngines();
+function refreshMode() {
+  const mode = byId('mode').value;
+  const local = mode === 'local';
+  for (const key of ['directedCloud','directedApi']) {
+    byId(key).parentElement.hidden = mode !== 'lab';
+    if (mode !== 'lab') byId(key).checked = false;
+  }
+  byId('directedApiSettings').hidden = !byId('directedApi').checked;
+  byId('judgeSol').hidden = local || byId('judgeBatch').hidden || !engineAvailability.codex_cli_ready;
+  byId('compareCloud').parentElement.hidden = local;
+  if (local) {
+    byId('compareCloud').checked = false;
+    byId('recommendationAnalyst').value = 'recommend';
+    if (['codex','openai','imagegen'].includes(engineSelect.value)) engineSelect.value = 'auto';
+  }
+  for (const key of ['codexEngine','openaiEngine','imagegenEngine','solAnalyst']) byId(key).hidden = local;
+  byId('engineModelSettings').hidden = !['codex','openai'].includes(engineSelect.value);
+  byId('recommendationAnalyst').dispatchEvent(new Event('change'));
+  updateInitialEngines();
+  updateEngineDisclosure();
+}
+byId('mode').addEventListener('change', () => {
+  if (byId('mode').value === 'lab') byId('directedCloud').checked = true;
+  refreshMode();
+});
+refreshMode();
 byId('directedCloud').addEventListener('change', updateInitialEngines);
 byId('directedApi').addEventListener('change', () => {
   byId('directedApiSettings').hidden = !byId('directedApi').checked;
@@ -1875,7 +1945,7 @@ recommendButton.addEventListener('click', async () => {
   form.append('allow_original', String(byId('allowOriginal').checked));
   form.append('rejected_engines', [...rejectedEngines].join(','));
   try {
-    const job = await parseResponse(await fetch('/api/jobs', { method: 'POST', body: form }));
+    const job = await parseResponse(await postJob(form));
     activeJobId = job.id;
     await pollJob(job.id);
   } catch (error) {

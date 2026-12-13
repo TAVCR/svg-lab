@@ -8,6 +8,28 @@ English version: [README.md](README.md)
 La interfaz web está disponible en español e inglés. Usa el control ES / EN de
 la barra superior; el idioma elegido se guarda en este navegador.
 
+## Revisión local y ejemplos reproducibles
+
+Tras generar, pulsa **Comparar en local**. Qwen revisa la referencia, el renderizado y los detalles ampliados. Su valoración visual se muestra junto a la similitud de píxeles. La descomposición automática reintenta regiones deficientes hasta el límite elegido. El director local puede reordenar motores compatibles según la mejor versión y las diferencias. La revisión final ofrece recomendaciones. Para generar otra versión debes solicitarla. El aprendizaje opcional guarda en el navegador recuentos de motores aceptados por tipo de región al elegir un SVG.
+
+Para evaluar en CPU usa Python 3.12 en Ubuntu y un entorno virtual nuevo desde la raíz del proyecto.
+
+```bash
+sudo apt-get install potrace libcairo2 tesseract-ocr tesseract-ocr-spa fonts-dejavu-core
+python -m pip install -r requirements-dev.txt
+python -m pytest tools
+python -m tools.corpus
+```
+
+| Entrada | SVG |
+|---|---|
+| ![Formas](examples/0.png) | ![Potrace](examples/0-potrace.svg) |
+| ![Texto](examples/10.png) | ![VTracer](examples/10-vtracer.svg) |
+
+[Resultados en CPU](examples/scores.csv) para 30 entradas sintéticas de seis categorías con cinco variaciones cada una. Potrace promedió 97,73 y VTracer 91,43 sobre 100. La similitud de píxeles en este conjunto no demuestra calidad profesional ni equivalencia con modelos en la nube.
+
+Consulta la [configuración de ejecución](RUNTIME.md) para conocer las opciones de red, inferencia persistente, privacidad y límites.
+
 ## Alcances y limitaciones
 
 - **Enfoque del proyecto:** Los modelos de IA de frontera, como Sol, Gemini o Claude, ya pueden recrear logos con resultados casi perfectos en muchos casos y con pocos ajustes. SVG LAB explora cómo acercarse a ese nivel de fidelidad combinando modelos de IA ejecutados localmente con herramientas existentes de vectorización, para que los diseñadores puedan trabajar sin depender de modelos en la nube. Es un objetivo experimental, no una garantía de obtener resultados equivalentes; los motores en la nube siguen disponibles para comparar o generar cuando se seleccionan explícitamente.
@@ -48,7 +70,7 @@ los seleccionas explícitamente.
 - GPU NVIDIA. Unlimited-SVG requiere al menos 8 GB de VRAM libres (la
   aplicación lo comprueba antes de iniciar un trabajo y rechaza cargar el
   modelo si no se cumple).
-- Python 3.10 o posterior y los paquetes de `requirements.txt` (WSL es el
+- Python 3.12 y los paquetes de `requirements.txt` (WSL es el
   entorno de servidor probado).
 - llama.cpp para Windows para ejecutar Qwen4 (GGUF) en el lado de Windows.
 - Opcional: un servidor vLLM local para ERNIE-VL; OmniSVG como motor extra.

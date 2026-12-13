@@ -1,5 +1,18 @@
 (() => {
   const en = {
+    'Modo de generación': 'Generation mode',
+    'Local · sin IA externa': 'Local · no external AI',
+    'Híbrido · asistencia externa con permiso': 'Hybrid · external assistance with consent',
+    'Experimental · comparar motores': 'Experimental · compare engines',
+    'Activa el modo híbrido o experimental para usar IA externa.': 'Switch to hybrid or experimental mode to use external AI.',
+    'Recordar motores locales al elegir un SVG y usarlos en los reintentos': 'Remember local engines when choosing an SVG and use them on retries',
+    'Comparar en local': 'Compare locally',
+    'Revisión visual local': 'Local visual review',
+    'Seleccionar todos los locales': 'Select all local engines',
+    'Envío cancelado': 'Upload canceled',
+    'Ver comparación ampliada': 'View enlarged comparison',
+    'Selecciona uno o varios motores. Compara en local o autoriza la revisión de Sol en OpenAI.': 'Select one or more engines. Compare locally or authorize a review by Sol through OpenAI.',
+    'Generación terminada. Pulsa «Comparar en local» para evaluar los SVG.': 'Generation complete. Choose “Compare locally” to evaluate the SVGs.',
     "Configurar motores de IA": "Set up AI engines",
     "Qwen local · instalar motor y modelo": "Local Qwen · install runtime and model",
     "Descarga llama.cpp para Windows. Coloca el ejecutable y sus bibliotecas en bin-q4, y los dos archivos GGUF y mmproj-F16.gguf en models/qwen4-35b-a3b. Configura QWEN_LLAMA_ROOT en Windows y reinicia SVG LAB.": "Download llama.cpp for Windows. Put the executable and its libraries in bin-q4, and both GGUF shards and mmproj-F16.gguf in models/qwen4-35b-a3b. Set QWEN_LLAMA_ROOT in Windows and restart SVG LAB.",

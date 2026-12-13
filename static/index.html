@@ -88,19 +88,28 @@
           <h3>Codex CLI · conectar cuenta</h3>
           <p class="field-help">Instala Codex en Windows y ejecuta codex login en PowerShell. Inicia sesión con tu cuenta de ChatGPT si tu plan incluye Codex. Al elegir este motor, la imagen se envía al proveedor.</p>
           <a href="https://learn.chatgpt.com/docs/codex/cli" target="_blank" rel="noopener noreferrer">Guía oficial de Codex CLI</a>
+          <h3>Gemini / Claude API</h3>
+          <p class="field-help">WSL · GEMINI_API_KEY + GEMINI_MODEL<br>WSL · ANTHROPIC_API_KEY + ANTHROPIC_MODEL</p>
           <h3>OpenAI API · generación opcional</h3>
           <p class="field-help">Define OPENAI_API_KEY en el entorno donde se ejecuta SVG LAB y reinicia la app. Puedes seleccionar el modelo de generación arriba. El uso de la API puede generar cargos según tu cuenta de OpenAI.</p>
           <a href="https://platform.openai.com/api-keys" target="_blank" rel="noopener noreferrer">Administrar claves de API</a>
           <p><button type="button" id="checkAiSetup" class="secondary-button">Comprobar conexión</button></p>
           <p id="aiSetupStatus" aria-live="polite"></p>
         </details>
+        <label class="field-label" for="mode">Modo de generación</label>
+        <select class="select-control" id="mode">
+          <option value="local">Local · sin IA externa</option>
+          <option value="hybrid">Híbrido · asistencia externa con permiso</option>
+          <option value="lab">Experimental · comparar motores</option>
+        </select>
         <fieldset id="initialEngine">
           <legend>Motores para generar desde la imagen original</legend>
-          <label><input type="checkbox" id="allEngines"> Seleccionar todos</label>
+          <label><input type="checkbox" id="allEngines"> Seleccionar todos los locales</label>
           <div id="engineChoices"></div>
           <div id="fitSettings" hidden>
             <p class="field-help">Qwen analiza el logo completo y agrupa elementos separados. La app traza los rótulos personalizados, busca fuentes locales para texto regular y procesa las ilustraciones a color. Para una sola línea usa Tipografía local y confirma el texto detectado. Ambos trabajan directamente con la imagen.</p>
             <div id="splitSettings">
+              <label><input type="checkbox" id="learnLocal"> Recordar motores locales al elegir un SVG y usarlos en los reintentos</label>
               <div class="detail-panel">
                 <label for="detailInput"><strong>Referencias adicionales (opcional)</strong></label>
                 <p class="field-help" id="detailHelp">Usa un recorte de mayor resolución por región. La app busca dónde encaja y conserva el original si hay dudas. Hasta 6 imágenes, 50 MB en total.</p>
@@ -180,8 +189,8 @@
           <button class="secondary-button" id="cancelButton" type="button" hidden>Cancelar</button>
         </div>
         <p class="field-help" id="regionPlanStatus" role="status" hidden></p>
-        <p class="field-help">Selecciona uno o varios motores. Al terminar, pulsa «Comparar con Sol» para evaluar los SVG. La comparación envía la referencia y los candidatos a OpenAI.</p>
-        <label class="field-help"><input id="directedCloud" type="checkbox" checked> Mostrar Sol y Astra por CLI</label>
+        <p class="field-help">Selecciona uno o varios motores. Compara en local o autoriza la revisión de Sol en OpenAI.</p>
+        <label class="field-help"><input id="directedCloud" type="checkbox"> Mostrar Sol y Astra por CLI</label>
         <label class="field-help"><input id="directedApi" type="checkbox" disabled> Incluir OpenAI API en las generaciones</label>
         <div id="directedApiSettings" class="engine-settings" hidden>
           <label class="field-label" for="directedApiModel">Modelo para generar con API</label>
@@ -245,15 +254,15 @@
             <span class="button-glyph" aria-hidden="true">✳</span><span id="generateLabel">Generar SVG</span>
           </button>
           <button class="secondary-button" id="compareButton" type="button" disabled>Generar y comparar</button>
-          <button class="secondary-button" id="recommendButton" type="button" disabled>Recomendar con Sol</button>
+          <button class="secondary-button" id="recommendButton" type="button" disabled>Recomendar motor</button>
         </div>
         <label class="field-label" for="recommendationAnalyst">Analista para recomendar motor</label>
         <select class="select-control" id="recommendationAnalyst" aria-describedby="analystHelp">
-          <option value="recommend-sol" id="solAnalyst" selected>GPT‑6.2 Sol · vía Codex</option>
-          <option value="recommend">Qwen4 · local</option>
+          <option value="recommend-sol" id="solAnalyst">GPT‑6.2 Sol · vía Codex</option>
+          <option value="recommend" selected>Qwen4 · local</option>
         </select>
         <label class="field-help"><input id="allowOriginal" type="checkbox"> Considerar el archivo original si no necesito un SVG</label>
-        <p id="analystHelp" class="field-help">Al recomendar con Sol, la imagen se envía a OpenAI a través de tu sesión de Codex.</p>
+        <p id="analystHelp" class="field-help">Qwen4 analiza la referencia en este equipo.</p>
         <label class="field-help"><input id="compareCloud" type="checkbox"> Permitir enviar la referencia a OpenAI si los motores locales no alcanzan el umbral</label>
         <p id="imagegenAvailability" class="field-help">ImageGen es el último intento y entrega PNG transparente.</p>
         <details class="imagegen-options" id="imagegenOptions">
@@ -280,7 +289,8 @@
         </div>
 
         <button class="primary-button" id="reviewLatestRegions" type="button" hidden>Regenerar por secciones</button>
-        <button class="primary-button" id="judgeBatch" type="button" hidden>Comparar con Sol</button>
+        <button class="primary-button" id="judgeBatch" type="button" hidden>Comparar en local</button>
+        <button type="button" class="secondary-button" id="judgeSol" hidden>Comparar con Sol · OpenAI</button>
         <div class="preview-background">
           <label class="field-label" for="previewBackground">Fondo de vista previa</label>
           <select class="select-control" id="previewBackground" aria-describedby="previewBackgroundHelp">
@@ -427,9 +437,9 @@
       <button class="primary-button" autofocus>Cerrar y ver comparación</button>
     </form>
   </dialog>
-  <script src="/static/i18n.js?v=6" defer></script>
+  <script src="/static/i18n.js?v=7" defer></script>
   <script src="/static/regions.js?v=22" defer></script>
-  <script src="/static/app.js?v=directed-flow-69" defer></script>
+  <script src="/static/app.js?v=local-review-1" defer></script>
 </body>
 </html>
 

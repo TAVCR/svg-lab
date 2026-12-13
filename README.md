@@ -8,6 +8,28 @@ Spanish version: [README.es.md](README.es.md)
 The web interface is available in English and Spanish. Use the EN / ES
 control in the top-right corner; the choice is saved in this browser.
 
+## Local review and reproducible examples
+
+After generation choose **Compare locally**. Qwen reviews the reference, render and enlarged differences. Its visual rating is separate from pixel similarity. Automatic decomposition retries weak regions within the attempt limit. The local director can reorder compatible engines using the best render and difference. Final review gives advice. It does not automatically submit another generation. Optional browser preferences count accepted engines by region type when you choose a result.
+
+For CPU evaluation use Python 3.12 on Ubuntu. Install system dependencies and run from the repository root in a fresh virtual environment.
+
+```bash
+sudo apt-get install potrace libcairo2 tesseract-ocr tesseract-ocr-spa fonts-dejavu-core
+python -m pip install -r requirements-dev.txt
+python -m pytest tools
+python -m tools.corpus
+```
+
+| Input | SVG |
+|---|---|
+| ![Shapes](examples/0.png) | ![Potrace](examples/0-potrace.svg) |
+| ![Text](examples/10.png) | ![VTracer](examples/10-vtracer.svg) |
+
+[CPU scores](examples/scores.csv) cover 30 synthetic inputs across six categories, five variations each. Potrace averaged 97.73 and VTracer 91.43 out of 100. These scores measure pixel similarity on this set. They do not establish professional quality or parity with cloud models.
+
+See [runtime settings](RUNTIME.md) for opt-in networking, persistent local inference, privacy and limits.
+
 ## Scope and limitations
 
 - **Project focus:** Frontier AI systems such as Sol, Gemini, and Claude can already produce near-perfect logo recreations in many cases with only a few adjustments. SVG LAB explores how to approach that level of fidelity with locally run AI models and existing vectorization tools, so designers can work without relying on cloud models. This is an experimental goal, not a guarantee of equal results; optional cloud engines remain available for comparison or generation when explicitly selected.
@@ -45,7 +67,7 @@ you explicitly select them.
 - Windows with WSL2 (Ubuntu) — the web server runs inside WSL.
 - NVIDIA GPU. Unlimited-SVG requires at least 8 GB of free VRAM (the app
   checks this before starting a job and refuses to load the model otherwise).
-- Python 3.10+ and the packages in `requirements.txt` (WSL is the tested
+- Python 3.12 and the packages in `requirements.txt` (WSL is the tested
   server environment).
 - llama.cpp for Windows to run Qwen4 (GGUF) on the Windows side.
 - Optional: a local vLLM server for ERNIE-VL; OmniSVG for an extra engine.

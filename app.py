@@ -1,10 +1,12 @@
 from __future__ import annotations
 
 import io
+from pipeline import svg_guard, vision
 import base64
 import json
 import os
 import re
+import shutil
 import socket
 import subprocess
 import sys
@@ -25,12 +27,19 @@ from fastapi.staticfiles import StaticFiles
 from PIL import Image, ImageChops, ImageDraw, ImageOps, ImageStat, UnidentifiedImageError
 
 APP_ROOT = Path(__file__).resolve().parent
+if (APP_ROOT / "config.toml").is_file():
+    import tomllib
+    with (APP_ROOT / "config.toml").open("rb") as settings:
+        for key, value in tomllib.load(settings).get("runtime", {}).items():
+            if key in {"LOCAL_VLM_URL", "LOCAL_VLM_MODEL", "SVG_LAB_SEED", "SVG_LAB_OPTIMIZE",
+                       "SVG_LAB_LOG_PROMPTS", "GEMINI_MODEL", "ANTHROPIC_MODEL", "SVG_LAB_FONTS"}:
+                os.environ.setdefault(key, str(value))
 STATIC_DIR = APP_ROOT / "static"
 JOBS_DIR = APP_ROOT / "data" / "jobs"
 JOBS_DIR.mkdir(parents=True, exist_ok=True)
 
 PYTHON = Path(os.environ.get("SVG_LAB_PYTHON", sys.executable))
-POTRACE_HOME = APP_ROOT / "tools" / "potrace"
+POTRACE_HOME = Path(shutil.which("potrace") or APP_ROOT / "tools/potrace/potrace").parent
 VTRACER_PYTHON = Path(os.environ.get("SVG_LAB_VTRACER_PYTHON", sys.executable))
 ERNIE_SERVER = Path(os.environ.get("SVG_LAB_ERNIE_SERVER", "vllm"))
 ERNIE_WEIGHTS = Path(os.environ.get("SVG_LAB_ERNIE_WEIGHTS", APP_ROOT / "models" / "ernie-vl"))
@@ -78,6 +87,7 @@ STAGE_LABELS = {
     "planning_ernie": "ERNIE está analizando las partes del logo",
     "imagegen": "ImageGen está reconstruyendo el recurso",
     "recommending": "Qwen4 está evaluando qué motor conviene",
+    "reviewing_local": "Revisión visual local",
     "reviewing_sol": "GPT‑6.2 Sol está revisando el SVG frente a la referencia",
     "recommending_sol": "GPT‑6.2 Sol está evaluando qué motor conviene",
     "color_mask": "Aislando el color en este equipo",
@@ -303,7 +313,7 @@ def _is_viewport_rect_path(data: str, viewbox: tuple[float, float, float, float]
 
 def sanitize_and_crop(source: Path, target: Path, remove_background: bool, preserve_tile: bool = False) -> dict[str, Any]:
     try:
-        tree = ET.parse(source)
+        tree = svg_guard.parse(source)
     except ET.ParseError as exc:
         raise ValueError("El modelo produjo un SVG incompleto o mal formado.") from exc
     root = tree.getroot()
@@ -324,23 +334,6 @@ def sanitize_and_crop(source: Path, target: Path, remove_background: bool, prese
     if len(values) != 4 or values[2] <= 0 or values[3] <= 0:
         raise ValueError("El modelo produjo un viewBox inválido.")
     viewbox = tuple(values)
-
-    parents = {child: parent for parent in root.iter() for child in parent}
-    for element in list(root.iter()):
-        tag = element.tag.rsplit("}", 1)[-1].lower()
-        if tag in {"script", "foreignobject", "iframe", "object", "embed"}:
-            parent = parents.get(element)
-            if parent is not None:
-                parent.remove(element)
-            continue
-        for key, value in list(element.attrib.items()):
-            key_name = key.rsplit("}", 1)[-1].lower()
-            if key_name.startswith("on"):
-                del element.attrib[key]
-            elif key_name in {"href", "src"} and value and not value.startswith("#") and not value.startswith("data:image/"):
-                del element.attrib[key]
-            elif "url(" in value.lower() and re.search(r"url\(\s*[\"']?(?:https?:|file:|javascript:)", value, re.I):
-                del element.attrib[key]
 
     removed = 0
     if remove_background:
@@ -718,6 +711,7 @@ def _ask_codex_cli(job_id: str, source: Path, model: str, prompt: str, stage: st
     folder: Path = JOBS[job_id]["folder"]
     prompt_path = folder / "codex-prompt.txt"
     response_path = folder / "codex-response.md"
+    vision.record(folder, "codex", model, prompt, source.stat().st_size)
     prompt_path.write_text(prompt, encoding="utf-8")
     command = [
         "powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", _windows_path(CODEX_BRIDGE),
@@ -787,6 +781,7 @@ def _run_openai_api(job_id: str, source: Path, output: Path, model: str, region_
             ]},
         ],
     }
+    vision.record(output.parent, "openai", model, payload["input"][1]["content"][0]["text"], len(buffer.getvalue()))
     request = Request(
         "https://api.openai.com/v1/responses",
         data=json.dumps(payload).encode("utf-8"),
@@ -832,6 +827,14 @@ def _ask_qwen(source: Path, output: Path, prompt: str, max_tokens: int) -> str:
             {"type": "text", "text": prompt},
         ]}],
     }
+    endpoint = os.getenv("LOCAL_VLM_URL")
+    seed = int(os.getenv("SVG_LAB_SEED", "42"))
+    payload["seed"] = seed
+    model = os.getenv("LOCAL_VLM_MODEL", "local") if endpoint else "Qwen4-35B-A3B"
+    vision.record(output.parent, "loopback" if endpoint else "llama.cpp", model, prompt, len(buffer.getvalue()), seed)
+    if endpoint:
+        payload["model"] = model
+        return vision.LocalVision(endpoint).ask(payload)
     request_path.write_text(json.dumps(payload), encoding="utf-8")
     try:
         run = subprocess.run([
@@ -1432,7 +1435,7 @@ def _compose_baidu(bands: list, source: Path, output: Path, transparent: bool, p
         return (*bounds, path.read_bytes())
 
     for part_index, (path, (x1, y1, x2, y2)) in enumerate(sorted(bands, key=canvas_order)):
-        svg = ET.parse(path).getroot()
+        svg = svg_guard.parse(path).getroot()
         for child in list(svg):
             if child.get("id", "").lower() in {"background", "bg"}:
                 svg.remove(child)
@@ -1520,6 +1523,7 @@ def _run_imagegen(job_id: str, source: Path, output: Path) -> None:
     )
     if instructions:
         prompt += "\n\nAdditional edit instructions from the user:\n" + instructions
+    vision.record(output.parent, "imagegen", IMAGEGEN_MODEL, prompt, source.stat().st_size)
     fields = {
         "model": IMAGEGEN_MODEL,
         "background": "transparent",
@@ -1774,7 +1778,11 @@ def _review_candidate(job_id: str, candidate: dict[str, Any]) -> dict[str, Any]:
         '(one remaining ID or null), detail (short Spanish explanation of concrete defects '
         'or why it passes), strategy (short Spanish explanation of next action).'
     )
-    reply = _ask_codex_cli(job_id, panel, "gpt-6.2-sol", prompt, stage="reviewing_sol")
+    if job["engine_requested"] == "review-local":
+        _set_stage(job_id, "reviewing_local")
+        reply = _ask_qwen(panel, panel, prompt, 900)
+    else:
+        reply = _ask_codex_cli(job_id, panel, "gpt-6.2-sol", prompt, stage="reviewing_sol")
     decoder = json.JSONDecoder()
     for match in re.finditer(r"\{", reply):
         try:
@@ -1798,7 +1806,7 @@ def _review_candidate(job_id: str, candidate: dict[str, Any]) -> dict[str, Any]:
             "technical_issues": issues,
             "preview_url": f"/api/jobs/{job_id}/review.png",
         }
-    raise ValueError("Sol no devolvió una revisión válida.")
+    raise ValueError("El árbitro no devolvió una revisión válida.")
 
 
 def _vector_issues(path: Path) -> list[str]:
@@ -1860,7 +1868,7 @@ def _run_job(job_id: str) -> None:
                     raise InterruptedError("Análisis cancelado.")
                 job.update(status="done", stage="done", progress=100, segmentation=regions, mask_quality=quality)
             return
-        if job.get("engine_requested") == "review-sol":
+        if job.get("engine_requested") in {"review-local", "review-sol"}:
             review = _review_candidate(job_id, job["review_candidate"])
             with STATE_LOCK:
                 job.update(status="done", stage="done", progress=100, review=review)
@@ -1953,6 +1961,10 @@ def _run_job(job_id: str) -> None:
                 if job.get("cancel_requested"):
                     raise InterruptedError("Generación cancelada.") from exc
                 fallback_reason = f"Codex CLI: {exc}"
+        elif engine_requested in {"anthropic", "gemini"}:
+            _set_stage(job_id, "generating")
+            model_label = f"{engine_requested} · {selected_model}"
+            _extract_svg(vision.draw(engine_requested, job["input"], folder, _svg_prompt(True)), raw_svg)
         elif engine_requested == "openai":
             model_label = f"ChatGPT API · {selected_model}"
             try:
@@ -1978,7 +1990,7 @@ def _run_job(job_id: str) -> None:
                 regions_for_bands = job["approved_regions"]
                 mask_notes = {index: note for index, note in job.get("region_instructions", {}).items()
                               if job["region_retry_engines"].get(index) != "font-fit"
-                              and not job["region_retry_engines"].get(index, "").startswith(("codex:", "openai:"))}
+                              and not job["region_retry_engines"].get(index, "").startswith(("codex:", "openai:", "gemini:", "anthropic:"))}
                 if mask_notes:
                     regions_for_bands = _refine_instructed_regions(
                         job["input"], folder, regions_for_bands, mask_notes, job)
@@ -2070,7 +2082,7 @@ def _run_job(job_id: str) -> None:
                     used_engines.add("vtracer")
                     job["logs"].append(f"Región {index+1}: trazada con VTracer local.")
                     continue
-                if box and engine_for_region.startswith(("codex:", "openai:")):
+                if box and engine_for_region.startswith(("codex:", "openai:", "gemini:", "anthropic:")):
                     provider, region_model = engine_for_region.split(":", 1)
                     generate = _run_codex_cli if provider == "codex" else _run_openai_api
                     output_svg = work / "output.svg"
@@ -2098,7 +2110,11 @@ def _run_job(job_id: str) -> None:
                             )
                         if note:
                             guidance += "\nUser instructions for this crop: " + note
-                        generate(job_id, input_path, output_svg, region_model, region_note=guidance)
+                        if provider in {"anthropic","gemini"}:
+                            _extract_svg(vision.draw(provider, input_path, work, _svg_prompt(True)+guidance), output_svg)
+                        else:
+                            generate(job_id, input_path, output_svg, region_model, region_note=guidance)
+                        svg_guard.parse(output_svg).write(output_svg, encoding="utf8")
                         if any(node.tag == f"{{{SVG_NS}}}text" for node in ET.parse(output_svg).iter()):
                             outlined = work / "outlined.svg"
                             conversion = subprocess.run(
@@ -2175,7 +2191,7 @@ def _run_job(job_id: str) -> None:
                 used_engines.add("baidu")
             if used_engines - {"baidu"}:
                 labels = {"font-fit": "Tipografía local", "baidu": "Unlimited-SVG", "potrace": "Potrace local", "vtracer": "VTracer local",
-                          "codex": "Codex CLI", "openai": "OpenAI API"}
+                          "codex": "Codex CLI", "openai": "OpenAI API", "gemini":"Gemini", "anthropic":"Claude"}
                 model_label = "Regiones · " + " + ".join(labels[engine] for engine in sorted(used_engines))
             if bands and fallback_reason is None:
                 if not outputs:
@@ -2203,7 +2219,7 @@ def _run_job(job_id: str) -> None:
         if fallback_reason is None:
             try:
                 if engine_requested in {"decompose", "font-fit"}:
-                    result_svg.write_bytes(model_svg.read_bytes())
+                    svg_guard.parse(model_svg).write(result_svg, encoding="utf-8")
                     root = ET.parse(result_svg).getroot()
                     stats = dict(removedBackgrounds=0, viewBox=root.get("viewBox"), shapes=len(root.findall(".//{*}path")) + len(root.findall(".//{*}ellipse")) + len(root.findall(".//{*}rect")), paths=len(root.findall(".//{*}path")))
                 else:
@@ -2212,7 +2228,7 @@ def _run_job(job_id: str) -> None:
                 fallback_reason = str(exc)
         baidu_requested = engine_requested in {"auto", "baidu", "baidu-direct", "baidu-qwen", "baidu-ernie"}
         if fallback_reason is not None:
-            if engine_requested in {"decompose", "font-fit", "vtracer", "flat-inks", "curve-inks", "omnisvg"} or (baidu_requested and job.get("compare")):
+            if engine_requested in {"anthropic", "gemini", "openai", "decompose", "font-fit", "vtracer", "flat-inks", "curve-inks", "omnisvg"} or (baidu_requested and job.get("compare")):
                 raise RuntimeError(fallback_reason)
             job["logs"].append(f"{model_label} no produjo una salida utilizable; se activa VTracer: {fallback_reason[:300]}")
             fallback_svg = folder / "vtracer-output.svg"
@@ -2228,9 +2244,10 @@ def _run_job(job_id: str) -> None:
             job["engine"] = "VTracer (respaldo)"
         else:
             job["engine"] = model_label
+        job["optimized"] = svg_guard.optimize(result_svg)
         preview = folder / "preview.png"
-        scale = min(1.0, 1200 / max(1.0, float(stats["viewBox"].split()[2])))
         vb = [float(v) for v in stats["viewBox"].split()]
+        scale = min(1.0, 1200 / max(1.0, *vb[2:]))
         out_w = max(1, round(vb[2] * scale))
         out_h = max(1, round(vb[3] * scale))
         cairosvg.svg2png(url=str(result_svg), write_to=str(preview), output_width=out_w, output_height=out_h)
@@ -2255,6 +2272,7 @@ def _run_job(job_id: str) -> None:
                 repair_score = _visual_similarity(job["input"], repair_png)
                 if repair_score > similarity:
                     job["logs"].append(f"Se eligió el trazado por tintas ({repair_score}/100) frente a {model_label} ({similarity}/100).")
+                    job["optimized"] = False
                     repair_svg.replace(result_svg)
                     repair_png.replace(preview)
                     stats, similarity = repair_stats, repair_score
@@ -2306,6 +2324,7 @@ def _run_job(job_id: str) -> None:
                 "preview_png_url": f"/api/jobs/{job_id}/preview.png",
                 "filename": job["output_name"],
                 "engine": job.get("engine", "Unlimited-SVG"),
+                "optimized": job.get("optimized", False),
                 "parts_report": job.get("parts_report"),
                 "requested_engine": engine_requested,
                 "shapes": stats["shapes"],
@@ -2327,6 +2346,7 @@ def _run_job(job_id: str) -> None:
             temporary = manifest.with_suffix(".tmp")
             temporary.write_text(json.dumps({
                 **public_job(job), "input_name": job["input"].name,
+                "cloud_consent": job.get("cloud_consent", False),
                 "region_retry_number": job["region_retry_number"],
             }), encoding="utf-8")
             temporary.replace(manifest)
@@ -2406,6 +2426,7 @@ def health() -> dict[str, Any]:
         "ernie_ready": _ernie_ready(),
         "gpu": gpu["name"],
         "gpu_free_mb": gpu["free_mb"],
+        "vision_providers": vision.configured(),
         "codex_cli_ready": codex_ready,
         "openai_api_ready": bool(os.environ.get("OPENAI_API_KEY", "").strip()),
         "openai_models": codex_models() if codex_ready else OPENAI_MODEL_FALLBACK,
@@ -2462,12 +2483,14 @@ async def create_job(
     incumbent_id: str = Form(""),
     review_options: str = Form(""),
     vector_feedback: str = Form(""),
+    preferences: str = Form("{}", max_length=4096),
+    cloud_consent: bool = Form(False),
     model: str = Form(DEFAULT_OPENAI_MODEL),
 ) -> dict[str, Any]:
     global ACTIVE_JOB_ID
     if background not in {"auto", "dark", "light"}:
         raise HTTPException(400, "Elige un fondo válido para analizar la imagen.")
-    if engine not in {"decompose", "font-fit", "plan-baidu", "omnisvg", "auto", "codex", "openai", "qwen", "baidu", "baidu-direct", "baidu-qwen", "baidu-ernie", "vtracer", "imagegen", "color-mask", "flat-inks", "curve-inks", "recommend", "recommend-sol", "review-sol"}:
+    if engine not in {"gemini", "anthropic", "decompose", "font-fit", "plan-baidu", "omnisvg", "auto", "codex", "openai", "qwen", "baidu", "baidu-direct", "baidu-qwen", "baidu-ernie", "vtracer", "imagegen", "color-mask", "flat-inks", "curve-inks", "recommend", "recommend-sol", "review-sol", "review-local"}:
         raise HTTPException(400, "Elige un motor de vectorización válido.")
     if engine == "color-mask" and not re.fullmatch(r"#[0-9a-fA-F]{6}", mask_color):
         raise HTTPException(400, "Elige un color válido para conservar.")
@@ -2495,13 +2518,27 @@ async def create_job(
                 index = int(key)
                 if (not isinstance(value, str) or not 0 <= index < MAX_REGIONS or
                         (value not in {"baidu", "potrace", "vtracer", "font-fit"} and
-                         not re.fullmatch(r"(?:codex|openai):[a-zA-Z0-9][a-zA-Z0-9._:-]{0,99}", value))):
+                         not re.fullmatch(r"(?:codex|openai|gemini|anthropic):[a-zA-Z0-9][a-zA-Z0-9._:-]{0,99}", value))):
                     raise ValueError
                 retry_engines[index] = value
         except (TypeError, ValueError):
             raise HTTPException(400, "El mapa de motores por región no es válido.") from None
         if not region_source_id:
             raise HTTPException(400, "Los motores por región requieren una fuente de reintento.")
+    if engine in {"anthropic", "gemini"}:
+        if engine not in vision.configured():
+            raise HTTPException(503, "API sin configurar")
+        model = vision.configured()[engine]
+    try:
+        counts = json.loads(preferences)
+        if not isinstance(counts, dict) or any(type(v) is not int or not 0 <= v <= 10000 for v in counts.values()):
+            raise ValueError
+    except ValueError:
+        raise HTTPException(400, "Preferencias inválidas.") from None
+    external = engine in {"gemini","anthropic","codex","openai","imagegen","recommend-sol","review-sol"} or any(
+        value.startswith(("codex:", "openai:", "gemini:", "anthropic:")) for value in [region_retry_engine, *retry_engines.values()])
+    if external and not cloud_consent:
+        raise HTTPException(403, "Se requiere autorización para enviar imágenes a la nube.")
     instructions = {}
     if region_instructions:
         try:
@@ -2516,6 +2553,10 @@ async def create_job(
         except (TypeError, ValueError):
             raise HTTPException(400, "Las instrucciones por región no son válidas.") from None
     for index, name in retry_engines.items():
+        if name.startswith(("gemini:", "anthropic:")):
+            provider, selected = name.split(":", 1)
+            if vision.configured().get(provider) != selected:
+                raise HTTPException(400, "Modelo sin configurar.")
         if name == "font-fit" and not instructions.get(index):
             raise HTTPException(400, "Escribe el texto exacto de la región.")
     uses_baidu = (region_retry_engine != "potrace"
@@ -2608,15 +2649,15 @@ async def create_job(
     with STATE_LOCK:
         if ACTIVE_JOB_ID is not None:
             raise HTTPException(409, "Ya hay una generación activa. Espera a que termine para iniciar otra.")
-        candidate = _completed_job(candidate_id) if engine == "review-sol" else None
-        if engine == "review-sol" and (
+        candidate = _completed_job(candidate_id) if engine in {"review-local", "review-sol"} else None
+        if engine in {"review-local", "review-sol"} and (
             candidate is None or candidate.get("status") != "done"
             or (candidate.get("result") or {}).get("format") == "png"
             or not (candidate["folder"] / "result.svg").is_file()
             or candidate["input"].read_bytes() != content
         ):
             raise HTTPException(400, "El SVG de la revisión debe provenir de la misma referencia.")
-        incumbent = _completed_job(incumbent_id) if engine == "review-sol" and incumbent_id else None
+        incumbent = _completed_job(incumbent_id) if engine in {"review-local", "review-sol"} and incumbent_id else None
         if incumbent_id and (not incumbent or incumbent["status"] != "done" or
                              not (incumbent["folder"] / "result.svg").is_file() or
                              incumbent["input"].read_bytes() != content):
@@ -2660,6 +2701,8 @@ async def create_job(
             detail_paths.append((name,detail_path))
         prefixes = {"decompose":"Local", "font-fit":"Tipografia", "baidu-qwen": "Baidu-por-partes", "omnisvg": "OmniSVG", "baidu-direct": "Baidu", "curve-inks": "Potrace", "vtracer": "VTracer", "qwen": "Qwen4"}
         prefix = prefixes.get(engine)
+        if engine in {"openai","gemini","anthropic"}:
+            prefix = re.sub(r"[^A-Za-z0-9._-]", "-", model)[:64]
         if engine == "codex":
             prefix = "Astra" if model == "gpt-6.2-astra" else "Sol"
         output_stem = f"{prefix}-{stem}" if directed and prefix else stem
@@ -2676,7 +2719,7 @@ async def create_job(
             "allow_original": allow_original,
             "directed": directed,
             "details": detail_paths,
-            "fit_options": dict(font_threshold=font_threshold, threshold=fit_threshold, tries=fit_tries, confirm=fit_confirm, manual=fit_manual),
+            "fit_options": dict(preferences=counts, font_threshold=font_threshold, threshold=fit_threshold, tries=fit_tries, confirm=fit_confirm, manual=fit_manual),
             "max_regions": max_regions,
             "exact_regions": exact_regions,
             "segmentation_intent": segmentation_intent.strip(),
@@ -2694,6 +2737,7 @@ async def create_job(
                 "flat-inks", "curve-inks", "vtracer", "baidu", "baidu-direct", "baidu-qwen", "qwen", "codex", "codex-astra"
             }],
             "model": model,
+            "cloud_consent": external and cloud_consent,
             "logs": deque(maxlen=30), "cancel_requested": False, "error": None,
         }
         JOBS[job_id] = job

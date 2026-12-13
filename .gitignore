@@ -27,3 +27,9 @@ Desktop.ini
 # Editores
 .vscode/
 .idea/
+
+.pytest_cache/
+.ruff_cache/
+tools/potrace/potrace
+tools/potrace/lib/
+config.toml

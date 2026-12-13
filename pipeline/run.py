@@ -145,6 +145,9 @@ def generate(app,job_id,part,engine,work,text):
         shape=f'rect width="{w}" height="{h}"' if ink.mean()>.985 else f'ellipse cx="{w/2}" cy="{h/2}" rx="{w/2}" ry="{h/2}"'
         return ET.fromstring(f'<svg xmlns="{NS[1:-1]}" viewBox="0 0 {w} {h}"><{shape} fill="{color}"/></svg>')
     if engine=='baidu':
+        free = app.gpu_status().get("free_mb")
+        if free is not None and free < app.MIN_FREE_VRAM_MB:
+            raise RuntimeError("VRAM insuficiente para Baidu")
         rgb=Image.new('RGB',(w+32,h+32),'white')
         rgb.paste(im,(16,16),im.getchannel('A'))
         rgb.save(source)
@@ -283,6 +286,10 @@ def run(app,job_id,parts,size,folder,options,direct=None,approve=None):
                 part['coverage']=lettering.coverage(part['crop'],region)
                 target=np.asarray(part['coverage'])>=128
                 order=['smooth','vtracer','potrace']
+        counts = options.get("preferences", {})
+        if counts and len(order)>2:
+            category = part.get("role", part["kind"])
+            order[1:] = sorted(order[1:], key=lambda name: -counts.get(f"{category}/{name}", 0))
         best=None
         for n in range(options['tries']):
             if not order:
@@ -290,7 +297,7 @@ def run(app,job_id,parts,size,folder,options,direct=None,approve=None):
             if app.JOBS[job_id].get('cancel_requested'):
                 raise InterruptedError()
             work=folder/f'auto-{i}-{n}'
-            if direct and 'role' not in part and (n or part['kind']=='compleja'):
+            if direct and (n or ('role' not in part and part['kind']=='compleja')):
                 direct(part,row,order,work)
             engine=order.pop(0)
             if n and approve and not approve(row,engine):
@@ -314,6 +321,7 @@ def run(app,job_id,parts,size,folder,options,direct=None,approve=None):
                 attempt.update(m,score=score)
                 if score>row['score']:
                     best=svg
+                    part["candidate"]=Image.fromarray(render(svg,w,h))
                     row.update(attempt)
                     if engine=='tipografia':
                         row['font']=part['font']

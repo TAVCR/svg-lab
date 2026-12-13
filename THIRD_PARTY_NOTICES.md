@@ -30,11 +30,7 @@ Fecha de verificación: 2026-12-08.
   bajo Apache-2.0 según fuentes secundarias, pero los pesos AWQ exactos que usa
   esta instalación (configurados vía `SVG_LAB_ERNIE_WEIGHTS`) no se han
   verificado contra una fuente oficial. Queda marcado como pendiente.
-- **Potrace (GPL-2+)**: el binario se incluye en `tools/potrace/` y se ejecuta
-  como proceso separado. SVG LAB no enlaza estática ni dinámicamente código
-  GPL en su propio binario; la agregación como proceso independiente no
-  contamina la licencia del código original. Aun así, quien redistribuya este
-  repositorio debe conservar el aviso GPL de Potrace.
+- **Potrace (GPL-2+)** se instala mediante el gestor de paquetes del sistema y se ejecuta como proceso independiente.
 - **Pesos de modelos**: los pesos no se distribuyen en este repositorio. Quien
   los descargue debe cumplir las licencias de cada modelo en su fuente
   original.
