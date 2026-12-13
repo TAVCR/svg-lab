@@ -473,6 +473,11 @@ function showCandidate(result) {
   byId('resultName').textContent = result.filename;
   const backgroundText = result.transparent ? 'fondo transparente' : 'fondo conservado';
   byId('resultStats').textContent = `${bitmap ? 'Imagen raster' : `${result.shapes} formas`} · ${backgroundText} · lienzo ${result.viewBox} · ${result.engine || 'Unlimited-SVG'}`;
+  if (result.local_corrections?.length) {
+    const en = document.documentElement.lang === 'en';
+    const heading = en ? 'Local Potrace corrections (source pixels, RGB error reduction)' : 'Ajustes locales con Potrace (píxeles del original y reducción del error RGB)';
+    byId('resultStats').textContent += ' · ' + heading + ' ' + result.local_corrections.map(({box, reduction}) => '[' + box.join(', ') + '] −' + reduction + '%').join(' · ');
+  }
   byId('downloadButton').href = result.download_url;
   byId('downloadButton').download = result.filename;
   byId('downloadButton').hidden = Boolean(result.vector_issues?.length);
@@ -1394,7 +1399,8 @@ function handleDirected(job) {
   if (review.localized_details?.length) {
     const locations = document.createElement('p');
     locations.className = 'field-help';
-    locations.textContent = 'Detalles detectados en la comparación ampliada: ' + review.localized_details.map((item, i) => `${i + 1} (${item.box.join(', ')})`).join(' · ') + '. Coordenadas de la vista de comparación; revisa cada detalle antes de corregir.';
+    const en = document.documentElement.lang === 'en';
+    locations.textContent = (en ? 'Magnified areas in source pixels' : 'Zonas ampliadas en píxeles del original') + ' · ' + review.localized_details.map((item, i) => `${i + 1} (${(item.source_box || item.box).join(', ')})`).join(' · ');
     run.pending.card.detail.after(locations);
   }
   const winner = review.winner === 'previous' ? run.bestReviewed : run.pending;

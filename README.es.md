@@ -10,6 +10,8 @@ la barra superior; el idioma elegido se guarda en este navegador.
 
 ## Revisión local y ejemplos reproducibles
 
+En los SVG sencillos de color plano generados con Baidu sobre la imagen completa, Potrace puede volver a trazar hasta seis detalles aislados en el equipo. La app compara cada recorte con el original alineado, comprueba componentes y huecos visibles y descarta cambios fuera del recorte o que bajen la puntuación global. El resultado indica las coordenadas del original y la reducción relativa del error RGB por recorte. Este porcentaje mide el cambio local y no expresa certeza. Se excluyen transformaciones complejas, degradados, trazados compuestos y máscaras aprobadas. Funciona sin servicios en la nube.
+
 Tras generar, pulsa **Comparar en local**. Qwen revisa la referencia, el renderizado y los detalles ampliados. Su valoración visual se muestra junto a la similitud de píxeles. La descomposición automática reintenta regiones deficientes hasta el límite elegido. El director local puede reordenar motores compatibles según la mejor versión y las diferencias. La revisión final ofrece recomendaciones. Para generar otra versión debes solicitarla. El aprendizaje opcional guarda en el navegador recuentos de motores aceptados por tipo de región al elegir un SVG.
 
 Para evaluar en CPU usa Python 3.12 en Ubuntu y un entorno virtual nuevo desde la raíz del proyecto.

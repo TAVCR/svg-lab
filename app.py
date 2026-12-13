@@ -1558,7 +1558,7 @@ def _run_imagegen(job_id: str, source: Path, output: Path) -> None:
         rgba.save(output, format="PNG")
 
 
-def _comparison_pair(source: Path, preview: Path) -> tuple[Image.Image | None, Image.Image | None, tuple[int, int, int]]:
+def _comparison_pair(source: Path, preview: Path, mapping=None) -> tuple[Image.Image | None, Image.Image | None, tuple[int, int, int]]:
     with Image.open(source) as opened:
         reference = ImageOps.exif_transpose(opened).convert("RGBA")
     with Image.open(preview) as opened:
@@ -1580,7 +1580,12 @@ def _comparison_pair(source: Path, preview: Path) -> tuple[Image.Image | None, I
         bounds = mask.point(lambda value: 255 if value > 22 else 0).getbbox()
         if bounds is None:
             return None
-        return ImageOps.pad(rgb.crop(bounds), (480, 480), Image.Resampling.LANCZOS, color=matte)
+        cropped = rgb.crop(bounds)
+        if image is reference and mapping is not None:
+            fitted = ImageOps.contain(cropped, (480, 480))
+            mapping.extend((start, length / pixels, round((480 - pixels) / 2))
+                           for start, length, pixels in zip(bounds[:2], cropped.size, fitted.size))
+        return ImageOps.pad(cropped, (480, 480), Image.Resampling.LANCZOS, color=matte)
 
     return foreground(reference), foreground(candidate), matte
 
@@ -1718,7 +1723,8 @@ def _recommend_engine(job_id: str, source: Path, folder: Path, use_sol: bool = F
 def _review_candidate(job_id: str, candidate: dict[str, Any]) -> dict[str, Any]:
     job = JOBS[job_id]
     result = candidate["result"]
-    original, traced, _ = _comparison_pair(job["input"], candidate["folder"] / "preview.png")
+    mapping = []
+    original, traced, _ = _comparison_pair(job["input"], candidate["folder"] / "preview.png", mapping)
     if original is None or traced is None:
         raise ValueError("El resultado está vacío o no se puede comparar.")
     # The first row shows the complete marks. The remaining rows magnify the
@@ -1733,7 +1739,18 @@ def _review_candidate(job_id: str, candidate: dict[str, Any]) -> dict[str, Any]:
         columns.append(("PREVIOUS BEST", previous))
         difference = ImageChops.lighter(difference, ImageChops.difference(original, previous))
     from pipeline.detail_review import locate
-    localized = locate(original, traced)
+    localized = []
+    for change in result.get("local_corrections", [])[:2]:
+        box = [max(0, min(width, round((value - start) / scale + pad)))
+               for value, (start, scale, pad) in zip(change["box"], mapping * 2)]
+        if box[2] > box[0] and box[3] > box[1]:
+            localized.append({"box": box, "kind": "local retrace", "source_box": change["box"]})
+    for item in locate(original, traced):
+        if len(localized) >= 3:
+            break
+        item["source_box"] = [round(start + max(0, min(width - 2 * pad, value - pad)) * scale)
+                              for value, (start, scale, pad) in zip(item["box"], mapping * 2)]
+        localized.append(item)
     board = Image.new("RGB", (width * len(columns), original.height + 1200), "white")
     draw = ImageDraw.Draw(board)
     for column, (label, picture) in enumerate(columns):
@@ -2287,6 +2304,26 @@ def _run_job(job_id: str) -> None:
                 raise
             except (ValueError, RuntimeError) as exc:
                 job["logs"].append(f"Trazado por tintas descartado: {exc}")
+        corrections = []
+        if engine_requested in {"auto", "baidu-direct", "baidu"} and not job["approved_regions"] and not fallback_reason:
+            try:
+                from pipeline.local_refine import refine
+                raw, changes = refine(job["input"], result_svg, POTRACE_HOME)
+                if raw:
+                    refined = folder / "local-detail.svg"
+                    proof = folder / "local-detail.png"
+                    refined.write_bytes(raw)
+                    svg_guard.parse(refined).write(refined, encoding="utf-8")
+                    cairosvg.svg2png(url=str(refined), write_to=str(proof), output_width=out_w, output_height=out_h)
+                    score = _visual_similarity(job["input"], proof)
+                    if score >= similarity and not _vector_issues(refined):
+                        shutil.copyfile(result_svg, folder / "before-detail.svg")
+                        refined.replace(result_svg)
+                        proof.replace(preview)
+                        corrections, similarity = changes, score
+                        job["optimized"] = False
+            except (OSError, ValueError, RuntimeError, subprocess.SubprocessError, ET.ParseError) as exc:
+                job["logs"].append(f"Local detail review skipped: {exc}")
         if job.get("compare"):
             similarity = _visual_similarity(job["input"], preview, folder)
         region_results = []
@@ -2331,6 +2368,7 @@ def _run_job(job_id: str) -> None:
                 "filename": job["output_name"],
                 "engine": job.get("engine", "Unlimited-SVG"),
                 "optimized": job.get("optimized", False),
+                "local_corrections": corrections,
                 "parts_report": job.get("parts_report"),
                 "requested_engine": engine_requested,
                 "shapes": stats["shapes"],

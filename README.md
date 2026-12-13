@@ -10,6 +10,8 @@ control in the top-right corner; the choice is saved in this browser.
 
 ## Local review and reproducible examples
 
+For simple flat SVGs from full-image Baidu, local Potrace can retrace up to six small isolated paths. The app compares each rendered patch against the aligned source, checks visible components and holes, and rejects changes outside the patch or an overall score drop. Results report source coordinates and the relative reduction in RGB error per patch. This is a local measurement, not a confidence score. Complex transforms, gradients, compound paths and user-approved masks are skipped. No cloud service is needed.
+
 After generation choose **Compare locally**. Qwen reviews the reference, render and enlarged differences. Its visual rating is separate from pixel similarity. Automatic decomposition retries weak regions within the attempt limit. The local director can reorder compatible engines using the best render and difference. Final review gives advice. It does not automatically submit another generation. Optional browser preferences count accepted engines by region type when you choose a result.
 
 For CPU evaluation use Python 3.12 on Ubuntu. Install system dependencies and run from the repository root in a fresh virtual environment.
