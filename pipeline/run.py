@@ -97,6 +97,16 @@ def palette_trace(home,im,work,original=None):
     if np.mean(dist[mask]<25)<.64:
         raise ValueError('Tonos continuos')
     svg,scale=ink_canvas(im.size)
+    from .isolated import isolated_layers, ring
+    layers=isolated_layers(rgb,mask,palette,original)
+    if layers:
+        for i,(color,weight) in enumerate(layers):
+            circle=ring(weight,scale,color)
+            if circle is not None:
+                svg.append(circle)
+            else:
+                ink_path(home,work,svg,weight,color,scale,i,flat=True)
+        return svg
     alpha=mask.astype('float32')
     if original is not None:
         src=np.asarray(original)
