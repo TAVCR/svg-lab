@@ -1,4 +1,4 @@
-param([string]$RequestPath, [string]$ResponsePath, [string]$LlamaRoot = $env:QWEN_LLAMA_ROOT)
+param([switch]$Persistent, [string]$RequestPath, [string]$ResponsePath, [string]$LlamaRoot = $env:QWEN_LLAMA_ROOT)
 $ErrorActionPreference = 'Stop'
 if ([string]::IsNullOrWhiteSpace($LlamaRoot)) {
     $LlamaRoot = Join-Path $PSScriptRoot 'models\llama.cpp'
@@ -33,8 +33,19 @@ try {
         if (!$ready) { Start-Sleep -Milliseconds 750 }
     } while (!$ready -and [DateTime]::UtcNow -lt $deadline)
     if (!$ready) { throw 'Qwen4 no terminó de cargar en cinco minutos.' }
-    $reply = Invoke-WebRequest "$url/v1/chat/completions" -UseBasicParsing -Method Post -ContentType 'application/json' -InFile $RequestPath -TimeoutSec 600
-    [IO.File]::WriteAllText($ResponsePath, [string]$reply.Content)
+    do {
+        if ($Persistent) {
+            $line = [Console]::ReadLine()
+            if (!$line) { break }
+            $paths = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($line)) | ConvertFrom-Json
+            $RequestPath = $paths[0]
+            $ResponsePath = $paths[1]
+        }
+        if ($server.HasExited) { throw 'Local server stopped' }
+        $reply = Invoke-WebRequest "$url/v1/chat/completions" -UseBasicParsing -MaximumRedirection 0 -Method Post -ContentType 'application/json' -InFile $RequestPath -TimeoutSec 600
+        [IO.File]::WriteAllText($ResponsePath, [string]$reply.Content)
+        if ($Persistent) { [Console]::WriteLine('OK') }
+    } while ($Persistent)
 } finally {
     if (!$server.HasExited) { Stop-Process -Id $server.Id -Force }
 }

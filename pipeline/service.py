@@ -5,6 +5,8 @@ from .typefit import ocr
 
 
 def request(job, payload):
+    from .managed import release
+    release()
     job['reply']=None
     job['question']=payload
     deadline=time.monotonic()+600

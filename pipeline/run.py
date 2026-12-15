@@ -155,6 +155,8 @@ def generate(app,job_id,part,engine,work,text):
         shape=f'rect width="{w}" height="{h}"' if ink.mean()>.985 else f'ellipse cx="{w/2}" cy="{h/2}" rx="{w/2}" ry="{h/2}"'
         return ET.fromstring(f'<svg xmlns="{NS[1:-1]}" viewBox="0 0 {w} {h}"><{shape} fill="{color}"/></svg>')
     if engine=='baidu':
+        from .managed import release
+        release()
         free = app.gpu_status().get("free_mb")
         if free is not None and free < app.MIN_FREE_VRAM_MB:
             raise RuntimeError("VRAM insuficiente para Baidu")

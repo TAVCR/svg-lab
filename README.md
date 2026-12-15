@@ -8,6 +8,16 @@ Spanish version: [README.es.md](README.es.md)
 The web interface is available in English and Spanish. Use the EN / ES
 control in the top-right corner; the choice is saved in this browser.
 
+## Local models and optional APIs
+
+Existing installations can keep their settings. To reuse the Windows Qwen server during a job, copy [svg_lab.example.toml](svg_lab.example.toml) to `svg_lab.toml`. The sample sets `runtime.persistent = true` and disables cloud AI. The app releases its own process before Baidu, while waiting for user input and at job completion. It never shuts down a server you started separately.
+
+For a self-managed OpenAI-compatible vision server (llama.cpp, Ollama, LM Studio or vLLM), uncomment the local section and set its model ID and loopback URL including /v1. The endpoint must be accessible **from the Python runtime**. Under WSL, Windows localhost may require mirrored networking. Local requests bypass proxies and reject redirects. The local endpoint takes precedence over the legacy LOCAL_VLM_URL. Use a trusted server and a local model. In auto judge mode an unavailable local provider can fall back to the built-in local bridge. Local comparison never switches to cloud AI.
+
+To use optional APIs, edit the provider entries to match your account, set keys in the server environment and enable cloud in the TOML. Reload the dashboard. Experimental mode lists configured generation providers. After generation, use **Compare via external API** for a separate review. Each external job needs confirmation, including retries. The cloud judge preference only preselects the external reviewer. SVG_LAB_CLOUD=off blocks AI cloud jobs even with consent. Web searches for original assets are a separate feature.
+
+New provider calls log model, hashes, image sizes and sampling settings in ai-calls.jsonl. Existing adapters use inference.jsonl. Full prompt logging requires SVG_LAB_LOG_PROMPTS=1. Job folders may still contain inputs and generated files. Keep them private. Model responses can vary even with a fixed seed.
+
 ## Local review and reproducible examples
 
 For simple flat SVGs from full-image Baidu, local Potrace can retrace up to six small isolated paths. The app compares each rendered patch against the aligned source, checks visible components and holes, and rejects changes outside the patch or an overall score drop. Results report source coordinates and the relative reduction in RGB error per patch. This is a local measurement, not a confidence score. Complex transforms, gradients, compound paths and user-approved masks are skipped. No cloud service is needed.
@@ -19,7 +29,7 @@ For CPU evaluation use Python 3.12 on Ubuntu. Install system dependencies and ru
 ```bash
 sudo apt-get install potrace libcairo2 tesseract-ocr tesseract-ocr-spa fonts-dejavu-core
 python -m pip install -r requirements-dev.txt
-python -m pytest tools
+python -m pytest tools tests
 python -m tools.corpus
 ```
 

@@ -6,6 +6,7 @@
     'Experimental · comparar motores': 'Experimental · compare engines',
     'Activa el modo híbrido o experimental para usar IA externa.': 'Switch to hybrid or experimental mode to use external AI.',
     'Recordar motores locales al elegir un SVG y usarlos en los reintentos': 'Remember local engines when choosing an SVG and use them on retries',
+    'Comparar con API externa': 'Compare via external API',
     'Comparar en local': 'Compare locally',
     'Revisión visual local': 'Local visual review',
     'Seleccionar todos los locales': 'Select all local engines',

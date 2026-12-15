@@ -1,0 +1,58 @@
+# Puente integrado de Windows. Para usarlo, omite [local] y [local.extra_body].
+[runtime]
+persistent = true
+
+# SVG LAB · proveedores de modelos de visión.
+# Copia este archivo a svg_lab.toml (está en .gitignore) y ajústalo.
+# Las claves NUNCA van aquí: se leen de variables de entorno (api_key_env).
+
+# --- Modelo LOCAL ---------------------------------------------------------
+# Cualquier servidor compatible con OpenAI: llama-server (llama.cpp), Ollama,
+# LM Studio, vLLM. Debe estar en esta máquina; si apunta
+# a un host público, se bloquean las llamadas al modelo.
+# Inícialo una vez y déjalo abierto (ver README): así el modelo
+# no se vuelve a cargar en cada llamada.
+# [local]
+# url = "http://127.0.0.1:18766/v1"     # Ollama: http://127.0.0.1:11434/v1
+# model = "qwen4-35b-a3b"               # el nombre que reporta tu servidor
+# timeout = 600
+# max_image_side = 1600                 # súbelo solo si tu contexto (-c) lo permite
+# json_mode = "none"                    # "object" si tu servidor soporta response_format
+# [local.extra_body]
+# chat_template_kwargs = { enable_thinking = false }
+
+# --- Nube (opcional) --------------------------------------------------------
+# Cada llamada exige consentimiento por trabajo. enabled = false (o la variable
+# SVG_LAB_CLOUD=off) bloquea todo envío, con o sin consentimiento.
+[cloud]
+enabled = false
+
+[cloud.anthropic]
+kind = "anthropic"
+model = "claude-sonnet-5-5"
+api_key_env = "ANTHROPIC_API_KEY"
+# send_temperature = false            # si el modelo elegido rechaza 'temperature'
+
+[cloud.openai]
+kind = "openai-compat"
+url = "https://api.openai.com/v1"
+model = "gpt-6.2-sol"
+api_key_env = "OPENAI_API_KEY"
+token_param = "max_completion_tokens"
+
+# Quita el comentario y escribe el identificador real del modelo de Gemini.
+# [cloud.gemini]
+# kind = "gemini"
+# model = "REEMPLAZA-CON-EL-ID-DEL-MODELO"
+# api_key_env = "GEMINI_API_KEY"
+
+# --- Juez de calidad ----------------------------------------------------------
+# auto = servidor local disponible o puente Qwen local.
+# local = servidor configurado. cloud = preselección de API para el botón externo.
+[judge]
+prefer = "local"
+# cloud = "anthropic"                    # qué proveedor juzga cuando se usa la nube
+
+[sampling]
+temperature = 0.2
+seed = 42

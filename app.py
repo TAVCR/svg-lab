@@ -1,7 +1,8 @@
 from __future__ import annotations
 
 import io
-from pipeline import svg_guard, vision
+from pipeline import svg_guard, vision, managed
+import providers
 import base64
 import json
 import os
@@ -809,7 +810,29 @@ def _run_openai_api(job_id: str, source: Path, output: Path, model: str, region_
     JOBS[job_id]["api_model"] = model
 
 
+def _settings():
+    try:
+        return providers.load_config(), None
+    except (ValueError, TypeError, OSError, providers.ConfigError, AttributeError) as exc:
+        return providers.Config(cloud_enabled=False), str(exc)
+
+
+def _provider_call(provider, source, folder, prompt, tokens, cfg):
+    return provider.ask([source], prompt, max_tokens=tokens, audit_dir=folder,
+                        default_temperature=cfg.temperature,
+                        default_seed=cfg.seed if cfg.seed is not None else int(os.getenv("SVG_LAB_SEED", "42")))
+
+
 def _ask_qwen(source: Path, output: Path, prompt: str, max_tokens: int) -> str:
+    cfg, error = _settings()
+    if error:
+        raise ValueError(error)
+    if cfg.local:
+        return _provider_call(providers.local_provider(cfg), source, output.parent, prompt, max_tokens, cfg)
+    return _native_vision(source, output, prompt, max_tokens, cfg)
+
+
+def _native_vision(source, output, prompt, max_tokens, cfg):
     request_path = output.with_name("qwen-request.json")
     response_path = output.with_name("qwen-response.json")
     with Image.open(source) as opened:
@@ -829,6 +852,8 @@ def _ask_qwen(source: Path, output: Path, prompt: str, max_tokens: int) -> str:
     }
     endpoint = os.getenv("LOCAL_VLM_URL")
     seed = int(os.getenv("SVG_LAB_SEED", "42"))
+    seed = cfg.seed if cfg.seed is not None else seed
+    payload["temperature"] = cfg.temperature
     payload["seed"] = seed
     model = os.getenv("LOCAL_VLM_MODEL", "local") if endpoint else "Qwen4-35B-A3B"
     vision.record(output.parent, "loopback" if endpoint else "llama.cpp", model, prompt, len(buffer.getvalue()), seed)
@@ -837,18 +862,18 @@ def _ask_qwen(source: Path, output: Path, prompt: str, max_tokens: int) -> str:
         return vision.LocalVision(endpoint).ask(payload)
     request_path.write_text(json.dumps(payload), encoding="utf-8")
     try:
-        run = subprocess.run([
-            "powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass",
-            "-File", _windows_path(APP_ROOT / "qwen_svg.ps1"),
-            "-RequestPath", _windows_path(request_path),
-            "-ResponsePath", _windows_path(response_path),
-        ], capture_output=True, text=True, encoding="utf-8", errors="replace")
-        if run.returncode:
-            raise RuntimeError(f"Qwen4 no pudo generar el SVG. {run.stderr.strip()[:750]}")
+        command = ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass",
+                   "-File", _windows_path(APP_ROOT / "qwen_svg.ps1"),
+                   "-RequestPath", _windows_path(request_path), "-ResponsePath", _windows_path(response_path)]
+        if not (cfg.persistent and managed.request(command, command[-3], command[-1], output.parent / "qwen-bridge.log")):
+            run = subprocess.run(command, capture_output=True, text=True, encoding="utf-8", errors="replace")
+            if run.returncode:
+                raise RuntimeError(f"Qwen4 no pudo generar el SVG. {run.stderr.strip()[:750]}")
         reply = json.loads(response_path.read_text(encoding="utf-8-sig"))
         return reply["choices"][0]["message"]["content"] or ""
     finally:
         request_path.unlink(missing_ok=True)
+        response_path.unlink(missing_ok=True)
 
 
 def _run_qwen(source: Path, output: Path, transparent: bool) -> None:
@@ -1802,8 +1827,27 @@ def _review_candidate(job_id: str, candidate: dict[str, Any]) -> dict[str, Any]:
     )
     if job["engine_requested"] == "review-local":
         _set_stage(job_id, "reviewing_local")
-        reply = _ask_qwen(panel, panel, prompt, 900)
+        cfg, error = _settings()
+        if error:
+            raise ValueError(error)
+        if cfg.local and cfg.judge_prefer == "auto":
+            try:
+                choice = providers.resolve_judge(cfg, "local", consent=False)
+                reply = _provider_call(choice.provider, panel, job["folder"], prompt, 900, cfg)
+                judge_model = choice.provider.model
+            except providers.ProviderError:
+                # Never upgrade a local review to an external request.
+                reply = _native_vision(panel, panel, prompt, 900, cfg)
+                judge_model = os.getenv("LOCAL_VLM_MODEL", "Qwen4")
+        else:
+            reply = _ask_qwen(panel, panel, prompt, 900)
+            judge_model = cfg.local.model if cfg.local else os.getenv("LOCAL_VLM_MODEL", "Qwen4")
+    elif job["engine_requested"] == "review-cloud":
+        _set_stage(job_id, "reviewing_sol")
+        judge_model = job["selected_provider"].model
+        reply = _provider_call(job["selected_provider"], panel, job["folder"], prompt, 900, _settings()[0])
     else:
+        judge_model = "Sol"
         reply = _ask_codex_cli(job_id, panel, "gpt-6.2-sol", prompt, stage="reviewing_sol")
     decoder = json.JSONDecoder()
     for match in re.finditer(r"\{", reply):
@@ -1819,6 +1863,7 @@ def _review_candidate(job_id: str, candidate: dict[str, Any]) -> dict[str, Any]:
         if issues and len(columns) == 3:
             winner = "previous"
         return {
+            "judge_model": judge_model,
             "winner": winner,
             "accepted": data["accepted"] and not issues,
             "quality": min(100, max(0, data["quality"])),
@@ -1848,6 +1893,7 @@ def _run_job(job_id: str) -> None:
     global ACTIVE_JOB_ID, ACTIVE_PROCESS
     job = JOBS[job_id]
     folder: Path = job["folder"]
+    managed.begin()
     try:
         _set_stage(job_id, "validating")
         if job.get("engine_requested") == "plan-baidu":
@@ -1891,8 +1937,9 @@ def _run_job(job_id: str) -> None:
                     raise InterruptedError("Análisis cancelado.")
                 job.update(status="done", stage="done", progress=100, segmentation=regions, mask_quality=quality)
             return
-        if job.get("engine_requested") in {"review-local", "review-sol"}:
+        if job.get("engine_requested") in {"review-local", "review-sol", "review-cloud"}:
             review = _review_candidate(job_id, job["review_candidate"])
+            managed.release()
             with STATE_LOCK:
                 job.update(status="done", stage="done", progress=100, review=review)
             return
@@ -1984,6 +2031,11 @@ def _run_job(job_id: str) -> None:
                 if job.get("cancel_requested"):
                     raise InterruptedError("Generación cancelada.") from exc
                 fallback_reason = f"Codex CLI: {exc}"
+        elif engine_requested == "cloud-llm":
+            _set_stage(job_id, "generating")
+            provider = job["selected_provider"]
+            model_label = f"{provider.name} · {provider.model}"
+            _extract_svg(_provider_call(provider, job["input"], folder, _svg_prompt(True), 5500, _settings()[0]), raw_svg)
         elif engine_requested in {"anthropic", "gemini"}:
             _set_stage(job_id, "generating")
             model_label = f"{engine_requested} · {selected_model}"
@@ -2178,6 +2230,7 @@ def _run_job(job_id: str) -> None:
                         used_engines.add("potrace")
                         job["logs"].append(f"Región {index + 1}: trazada con Potrace.")
                         continue
+                managed.release()
                 process = subprocess.Popen(
                     [str(PYTHON), "-u", str(MODEL_SCRIPT), str(input_path)],
                     cwd=work, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
@@ -2251,7 +2304,7 @@ def _run_job(job_id: str) -> None:
                 fallback_reason = str(exc)
         baidu_requested = engine_requested in {"auto", "baidu", "baidu-direct", "baidu-qwen", "baidu-ernie"}
         if fallback_reason is not None:
-            if engine_requested in {"anthropic", "gemini", "openai", "decompose", "font-fit", "vtracer", "flat-inks", "curve-inks", "omnisvg"} or (baidu_requested and job.get("compare")):
+            if engine_requested in {"cloud-llm", "anthropic", "gemini", "openai", "decompose", "font-fit", "vtracer", "flat-inks", "curve-inks", "omnisvg"} or (baidu_requested and job.get("compare")):
                 raise RuntimeError(fallback_reason)
             job["logs"].append(f"{model_label} no produjo una salida utilizable; se activa VTracer: {fallback_reason[:300]}")
             fallback_svg = folder / "vtracer-output.svg"
@@ -2267,6 +2320,7 @@ def _run_job(job_id: str) -> None:
             job["engine"] = "VTracer (respaldo)"
         else:
             job["engine"] = model_label
+        managed.release()
         job["optimized"] = svg_guard.optimize(result_svg)
         preview = folder / "preview.png"
         vb = [float(v) for v in stats["viewBox"].split()]
@@ -2404,6 +2458,7 @@ def _run_job(job_id: str) -> None:
                 job["stage"] = "error"
                 job["error"] = str(exc)[:1200]
     finally:
+        managed.finish()
         with STATE_LOCK:
             ACTIVE_PROCESS = None
             if ACTIVE_JOB_ID == job_id:
@@ -2452,31 +2507,44 @@ def logo_search(brand: str):
 
 @app.get("/api/health")
 def health() -> dict[str, Any]:
+    cfg, config_error = _settings()
     gpu = gpu_status()
     with STATE_LOCK:
         active = ACTIVE_JOB_ID
     codex_ready = False
-    try:
-        codex_check = subprocess.run(
-            ["powershell.exe", "-NoProfile", "-Command", "codex login status"],
-            capture_output=True, text=True, timeout=8,
-        )
-        codex_ready = codex_check.returncode == 0 and "logged in" in f"{codex_check.stdout}\n{codex_check.stderr}".lower()
-    except Exception:
-        pass
+    if cfg.cloud_enabled:
+        codex_ready = _codex_available()
     return {
         "app": "SVG LAB",
         "model_ready": model_ready(),
         "ernie_ready": _ernie_ready(),
         "gpu": gpu["name"],
         "gpu_free_mb": gpu["free_mb"],
-        "vision_providers": vision.configured(),
-        "codex_cli_ready": codex_ready,
-        "openai_api_ready": bool(os.environ.get("OPENAI_API_KEY", "").strip()),
+        "vision_providers": vision.configured() if cfg.cloud_enabled else {},
+        "cloud_enabled": cfg.cloud_enabled,
+        "config_error": config_error,
+        "local_model": cfg.local.model if cfg.local else os.getenv("LOCAL_VLM_MODEL", "Qwen4"),
+        "persistent": cfg.persistent,
+        "provider_models": {key: spec.model for key, spec in cfg.cloud.items()
+                            if cfg.cloud_enabled and providers.make_provider(spec).ready()},
+        "preferred_judge": cfg.cloud_judge if cfg.judge_prefer == "cloud" else None,
+        "codex_cli_ready": cfg.cloud_enabled and codex_ready,
+        "openai_api_ready": cfg.cloud_enabled and bool(os.environ.get("OPENAI_API_KEY", "").strip()),
         "openai_models": codex_models() if codex_ready else OPENAI_MODEL_FALLBACK,
         "default_model": DEFAULT_OPENAI_MODEL,
         "active_job": active,
     }
+
+
+def _codex_available():
+    try:
+        codex_check = subprocess.run(
+            ["powershell.exe", "-NoProfile", "-Command", "codex login status"],
+            capture_output=True, text=True, timeout=8,
+        )
+        return codex_check.returncode == 0 and "logged in" in f"{codex_check.stdout} {codex_check.stderr}".lower()
+    except (OSError, subprocess.SubprocessError):
+        return False
 
 
 @app.post("/api/jobs/{job_id}/answer")
@@ -2529,12 +2597,13 @@ async def create_job(
     vector_feedback: str = Form(""),
     preferences: str = Form("{}", max_length=4096),
     cloud_consent: bool = Form(False),
+    provider_name: str = Form("", max_length=80),
     model: str = Form(DEFAULT_OPENAI_MODEL),
 ) -> dict[str, Any]:
     global ACTIVE_JOB_ID
     if background not in {"auto", "dark", "light"}:
         raise HTTPException(400, "Elige un fondo válido para analizar la imagen.")
-    if engine not in {"gemini", "anthropic", "decompose", "font-fit", "plan-baidu", "omnisvg", "auto", "codex", "openai", "qwen", "baidu", "baidu-direct", "baidu-qwen", "baidu-ernie", "vtracer", "imagegen", "color-mask", "flat-inks", "curve-inks", "recommend", "recommend-sol", "review-sol", "review-local"}:
+    if engine not in {"gemini", "anthropic", "decompose", "font-fit", "plan-baidu", "omnisvg", "auto", "codex", "openai", "qwen", "baidu", "baidu-direct", "baidu-qwen", "baidu-ernie", "vtracer", "imagegen", "color-mask", "flat-inks", "curve-inks", "recommend", "recommend-sol", "review-sol", "review-local", "review-cloud", "cloud-llm"}:
         raise HTTPException(400, "Elige un motor de vectorización válido.")
     if engine == "color-mask" and not re.fullmatch(r"#[0-9a-fA-F]{6}", mask_color):
         raise HTTPException(400, "Elige un color válido para conservar.")
@@ -2579,10 +2648,21 @@ async def create_job(
             raise ValueError
     except ValueError:
         raise HTTPException(400, "Preferencias inválidas.") from None
-    external = engine in {"gemini","anthropic","codex","openai","imagegen","recommend-sol","review-sol"} or any(
+    external = engine in {"cloud-llm","review-cloud","gemini","anthropic","codex","openai","imagegen","recommend-sol","review-sol"} or any(
         value.startswith(("codex:", "openai:", "gemini:", "anthropic:")) for value in [region_retry_engine, *retry_engines.values()])
+    cfg, config_error = _settings()
+    if external and not cfg.cloud_enabled:
+        raise HTTPException(403, config_error or "La configuración bloquea la nube.")
     if external and not cloud_consent:
         raise HTTPException(403, "Se requiere autorización para enviar imágenes a la nube.")
+    selected_provider = None
+    if engine in {"cloud-llm", "review-cloud"}:
+        if provider_name not in cfg.cloud:
+            raise HTTPException(400, "Proveedor desconocido.")
+        selected_provider = providers.cloud_provider(cfg, provider_name, consent=cloud_consent)
+        if not selected_provider.ready():
+            raise HTTPException(503, "Falta la clave del proveedor seleccionado.")
+        model = selected_provider.model
     instructions = {}
     if region_instructions:
         try:
@@ -2693,15 +2773,15 @@ async def create_job(
     with STATE_LOCK:
         if ACTIVE_JOB_ID is not None:
             raise HTTPException(409, "Ya hay una generación activa. Espera a que termine para iniciar otra.")
-        candidate = _completed_job(candidate_id) if engine in {"review-local", "review-sol"} else None
-        if engine in {"review-local", "review-sol"} and (
+        candidate = _completed_job(candidate_id) if engine in {"review-local", "review-sol", "review-cloud"} else None
+        if engine in {"review-local", "review-sol", "review-cloud"} and (
             candidate is None or candidate.get("status") != "done"
             or (candidate.get("result") or {}).get("format") == "png"
             or not (candidate["folder"] / "result.svg").is_file()
             or candidate["input"].read_bytes() != content
         ):
             raise HTTPException(400, "El SVG de la revisión debe provenir de la misma referencia.")
-        incumbent = _completed_job(incumbent_id) if engine in {"review-local", "review-sol"} and incumbent_id else None
+        incumbent = _completed_job(incumbent_id) if engine in {"review-local", "review-sol", "review-cloud"} and incumbent_id else None
         if incumbent_id and (not incumbent or incumbent["status"] != "done" or
                              not (incumbent["folder"] / "result.svg").is_file() or
                              incumbent["input"].read_bytes() != content):
@@ -2745,7 +2825,7 @@ async def create_job(
             detail_paths.append((name,detail_path))
         prefixes = {"decompose":"Local", "font-fit":"Tipografia", "baidu-qwen": "Baidu-por-partes", "omnisvg": "OmniSVG", "baidu-direct": "Baidu", "curve-inks": "Potrace", "vtracer": "VTracer", "qwen": "Qwen4"}
         prefix = prefixes.get(engine)
-        if engine in {"openai","gemini","anthropic"}:
+        if engine in {"openai","gemini","anthropic","cloud-llm"}:
             prefix = re.sub(r"[^A-Za-z0-9._-]", "-", model)[:64]
         if engine == "codex":
             prefix = "Astra" if model == "gpt-6.2-astra" else "Sol"
@@ -2782,6 +2862,7 @@ async def create_job(
             }],
             "model": model,
             "cloud_consent": external and cloud_consent,
+            "selected_provider": selected_provider,
             "logs": deque(maxlen=30), "cancel_requested": False, "error": None,
         }
         JOBS[job_id] = job

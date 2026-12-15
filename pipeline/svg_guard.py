@@ -13,7 +13,16 @@ font-size font-style text-anchor letter-spacing dominant-baseline shape-renderin
 
 
 def parse(path):
-    tree = safe.parse(path)
+    tree = safe.parse(path, forbid_dtd=True)
+    if sum(1 for _ in tree.iter()) > 50000:
+        raise ValueError("SVG demasiado complejo")
+    ids = set()
+    for element in tree.iter():
+        ident = element.get("id")
+        if ident and ident in ids:
+            raise ValueError("ID duplicado en SVG")
+        if ident:
+            ids.add(ident)
     root = tree.getroot()
     ns = "{http://www.w3.org/2000/svg}"
     if root.tag != ns + "svg":

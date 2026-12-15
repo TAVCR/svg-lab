@@ -1,4 +1,5 @@
 """Local vision transport and private inference history."""
+import hashlib
 import json
 import os
 from urllib.request import Request, ProxyHandler, HTTPRedirectHandler, build_opener
@@ -31,7 +32,7 @@ class LocalVision:
 
 
 def record(folder, provider, model, prompt, size, seed=None):
-    event = dict(provider=provider, model=model, image_bytes=size, seed=seed)
+    event = dict(provider=provider, model=model, image_bytes=size, seed=seed, prompt_sha256=hashlib.sha256(prompt.encode()).hexdigest())
     if os.getenv("SVG_LAB_LOG_PROMPTS") == "1":
         event["prompt"] = prompt
     with (folder / "inference.jsonl").open("a", encoding="utf8") as log:

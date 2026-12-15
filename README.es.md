@@ -8,6 +8,16 @@ English version: [README.md](README.md)
 La interfaz web está disponible en español e inglés. Usa el control ES / EN de
 la barra superior; el idioma elegido se guarda en este navegador.
 
+## Modelos locales y API opcionales
+
+La instalación actual puede conservar su configuración. Para reutilizar Qwen en Windows durante un trabajo, copia [svg_lab.example.toml](svg_lab.example.toml) a `svg_lab.toml`. El ejemplo activa `runtime.persistent = true` y deshabilita la IA en la nube. La app libera su propio proceso antes de usar Baidu, al esperar una respuesta del usuario y al finalizar el trabajo. Los servidores que abras por separado permanecen bajo tu control.
+
+Para usar un servidor de visión compatible con OpenAI (llama.cpp, Ollama, LM Studio o vLLM), descomenta la sección local y ajusta el modelo y la URL local con /v1. La dirección debe ser accesible **desde Python**. En WSL podría requerir red en modo reflejado. Las solicitudes locales evitan proxies y rechazan redirecciones. Esta configuración tiene prioridad sobre LOCAL_VLM_URL. Usa un servidor de confianza con un modelo local. Con el árbitro en automático, si el servidor local no responde, se puede usar el puente integrado. La comparación local nunca cambia a IA externa.
+
+Para usar API opcionales, ajusta los proveedores a tu cuenta, configura las claves en el entorno del servidor y activa la nube en el TOML. Recarga la Dashboard. El modo experimental muestra los motores configurados. Tras generar, puedes elegir **Comparar con API externa**. Cada trabajo externo requiere confirmación, incluidos los reintentos. La preferencia del árbitro externo solo preselecciona el proveedor. SVG_LAB_CLOUD=off bloquea los trabajos de IA externa incluso con permiso. La búsqueda web de originales es independiente.
+
+Los nuevos proveedores registran modelo, hashes, tamaño de las imágenes y parámetros en ai-calls.jsonl. Los adaptadores existentes usan inference.jsonl. Registrar instrucciones completas requiere SVG_LAB_LOG_PROMPTS=1. Las carpetas de trabajo pueden contener referencias y resultados. Mantenlas privadas. Una semilla fija no garantiza resultados idénticos.
+
 ## Revisión local y ejemplos reproducibles
 
 En los SVG sencillos de color plano generados con Baidu sobre la imagen completa, Potrace puede volver a trazar hasta seis detalles aislados en el equipo. La app compara cada recorte con el original alineado, comprueba componentes y huecos visibles y descarta cambios fuera del recorte o que bajen la puntuación global. El resultado indica las coordenadas del original y la reducción relativa del error RGB por recorte. Este porcentaje mide el cambio local y no expresa certeza. Se excluyen transformaciones complejas, degradados, trazados compuestos y máscaras aprobadas. Funciona sin servicios en la nube.
@@ -19,7 +29,7 @@ Para evaluar en CPU usa Python 3.12 en Ubuntu y un entorno virtual nuevo desde l
 ```bash
 sudo apt-get install potrace libcairo2 tesseract-ocr tesseract-ocr-spa fonts-dejavu-core
 python -m pip install -r requirements-dev.txt
-python -m pytest tools
+python -m pytest tools tests
 python -m tools.corpus
 ```
 

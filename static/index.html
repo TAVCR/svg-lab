@@ -289,6 +289,11 @@
         </div>
 
         <button class="primary-button" id="reviewLatestRegions" type="button" hidden>Regenerar por secciones</button>
+        <p id="providerStatus" class="field-help"></p>
+        <div id="providerReview" hidden>
+          <select id="providerJudge" class="select-control" aria-label="Proveedor de evaluación / Review provider"></select>
+          <button id="judgeProvider" type="button" class="secondary-button">Comparar con API externa</button>
+        </div>
         <button class="primary-button" id="judgeBatch" type="button" hidden>Comparar en local</button>
         <button type="button" class="secondary-button" id="judgeSol" hidden>Comparar con Sol · OpenAI</button>
         <div class="preview-background">
@@ -437,9 +442,9 @@
       <button class="primary-button" autofocus>Cerrar y ver comparación</button>
     </form>
   </dialog>
-  <script src="/static/i18n.js?v=7" defer></script>
+  <script src="/static/i18n.js?v=8" defer></script>
   <script src="/static/regions.js?v=22" defer></script>
-  <script src="/static/app.js?v=local-review-2" defer></script>
+  <script src="/static/app.js?v=providers-1" defer></script>
 </body>
 </html>
 

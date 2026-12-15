@@ -33,3 +33,5 @@ Desktop.ini
 tools/potrace/potrace
 tools/potrace/lib/
 config.toml
+svg_lab.toml
+ai-calls.jsonl

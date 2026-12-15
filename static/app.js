@@ -161,7 +161,7 @@ function setBusy(value) {
 
 function clearResult() {
   finishedDirected = null;
-  byId('judgeSol').hidden = byId('judgeBatch').hidden = true;
+  byId('providerReview').hidden = byId('judgeSol').hidden = byId('judgeBatch').hidden = true;
   byId('reviewLatestRegions').hidden = true;
   byId('batchGallery').replaceChildren();
   byId('rejectResult').textContent = 'Descartar resultado y probar otro motor';
@@ -372,13 +372,13 @@ function showError(message) {
 
 async function postJob(form) {
   const engine = form.get('engine');
-  const remote = ['gemini','anthropic','openai','imagegen','codex','review-sol','recommend-sol'].includes(engine)
+  const remote = ['cloud-llm','review-cloud','gemini','anthropic','openai','imagegen','codex','review-sol','recommend-sol'].includes(engine)
     || ['region_retry_engines','region_retry_engine'].some(key => /(?:codex|openai|gemini|anthropic):/.test(form.get(key) || ''));
   if (remote) {
     if (byId('mode').value === 'local') throw Error('Activa el modo híbrido o experimental para usar IA externa.');
     const provider = engine === 'baidu-qwen'
       ? [...new Set(Object.values(JSON.parse(form.get('region_retry_engines') || '{}')).filter(x=>x.includes(':')).map(x=>x.split(':')[0]))].join(', ')
-      : ({gemini:'Google Gemini', anthropic:'Anthropic'})[engine] || 'OpenAI';
+      : form.get('provider_name') || ({gemini:'Google Gemini', anthropic:'Anthropic'})[engine] || 'OpenAI';
     const message = document.documentElement.lang === 'en'
       ? 'Send the image, selected crops or comparison to OpenAI for this job? API charges may apply.'
       : '¿Enviar la imagen, los recortes elegidos o la comparación a OpenAI para este trabajo? La API puede generar cargos.';
@@ -659,6 +659,10 @@ async function submitDirected(engine, fields = {}) {
   if (!run?.directed || run.stopped) return;
   const form = new FormData();
   form.append('file', file, file.name);
+  if (engine.startsWith('provider:')) {
+    form.set('provider_name', engine.slice(9));
+    engine = 'cloud-llm';
+  }
   form.append('engine', engine);
   if (engine === 'openai') form.append('model', byId('directedApiModel').value || modelSelect.value);
   if (engine === 'decompose') {
@@ -691,7 +695,7 @@ async function submitDirected(engine, fields = {}) {
 
 function directedOptions(run) {
   return run.engines.filter(([id]) => {
-    if (['codex','codex-astra','openai','gemini','anthropic'].includes(id) && byId('mode').value !== 'lab') return false;
+    if ((id.startsWith('provider:') || ['codex','codex-astra','openai','gemini','anthropic'].includes(id)) && (byId('mode').value !== 'lab' || engineAvailability.cloud_enabled === false)) return false;
     if (id.startsWith('codex') && !run.allowCloud) return false;
     if (id === 'openai' && !run.allowApi) return false;
     return true;
@@ -767,6 +771,7 @@ function finishDirected(message, approved = false) {
   finishComparison(message);
   byId('rejectResult').hidden = true;
   byId('judgeBatch').hidden = !finishedDirected.candidates.length;
+  byId('providerReview').hidden = byId('judgeBatch').hidden || byId('mode').value === 'local' || !byId('providerJudge').options.length;
   byId('judgeSol').hidden = byId('judgeBatch').hidden || !engineAvailability.codex_cli_ready || byId('mode').value === 'local';
   const latestRegions = [...finishedDirected.candidates].reverse().find(candidate => candidate.result.regions?.length);
   const reviewRegions = byId('reviewLatestRegions');
@@ -837,22 +842,25 @@ function reviewBatchNext(run) {
   run.label = candidate.label;
   run.phase = 'review';
   byId('compareSummary').textContent = run.judge + ' · ' + candidate.label;
-  void submitDirected(run.judge === 'Sol' ? 'review-sol' : 'review-local', {candidate_id: candidate.id, incumbent_id: run.bestReviewed?.id || ''});
+  void submitDirected(run.provider ? 'review-cloud' : run.useSol ? 'review-sol' : 'review-local', {provider_name: run.provider || '', candidate_id: candidate.id, incumbent_id: run.bestReviewed?.id || ''});
 }
 
 byId('judgeBatch').onclick = () => judgeResults(false);
 byId('judgeSol').onclick = () => judgeResults(true);
-function judgeResults(cloud) {
+byId('judgeProvider').onclick = () => judgeResults(true, byId('providerJudge').value);
+function judgeResults(cloud, provider = '') {
   if (!finishedDirected || isBusy) return;
   comparison = finishedDirected;
   finishedDirected = null;
   comparison.bestReviewed = null;
-  comparison.judge = cloud ? 'Sol' : 'Local';
+  comparison.provider = provider;
+  comparison.useSol = cloud && !provider;
+  comparison.judge = provider || (cloud ? 'Sol' : engineAvailability.local_model || 'Local');
   comparison.reviewFailed = false;
   comparison.reviewQueue = [...comparison.candidates];
   for (const candidate of comparison.reviewQueue) candidate.card.score.textContent = 'Pendiente de evaluar';
   comparison.stopped = false;
-  byId('judgeSol').hidden = byId('judgeBatch').hidden = true;
+  byId('providerReview').hidden = byId('judgeSol').hidden = byId('judgeBatch').hidden = true;
   setBusy(true);
   reviewBatchNext(comparison);
 };
@@ -1062,7 +1070,7 @@ function openRegionReview(run, candidate) {
     run.currentCard = createBatchCard('baidu-qwen', run.label);
     run.currentCard.score.textContent = 'Regenerando ' + nextPending.size + ' de ' + entries.length + ' regiones…';
     setBusy(true);
-    byId('judgeSol').hidden = byId('judgeBatch').hidden = true;
+    byId('providerReview').hidden = byId('judgeSol').hidden = byId('judgeBatch').hidden = true;
     byId('reviewLatestRegions').hidden = true;
     const globalEngine = byId('pendingRegionEngine').value;
     const engines = {};
@@ -1394,7 +1402,7 @@ function handleDirected(job) {
     row.append(document.createElement('br'), link);
   }
   run.pending.review = review;
-  run.pending.card.score.textContent = run.judge + ' · ' + review.quality + '/100 · px ' + (run.pending.result.similarity ?? '—') + '/100';
+  run.pending.card.score.textContent = (review.judge_model || run.judge) + ' · ' + review.quality + '/100 · px ' + (run.pending.result.similarity ?? '—') + '/100';
   run.pending.card.detail.textContent = review.detail;
   if (review.localized_details?.length) {
     const locations = document.createElement('p');
@@ -1587,7 +1595,7 @@ async function pollJob(jobId) {
     const estimated = job.progress_is_estimate;
     const progressTrack = byId('progressTrack');
     const imagegen = job.stage === 'imagegen';
-    const analysis = ['recommend', 'recommend-sol', 'review-sol', 'review-local', 'plan-baidu'].includes(job.requested_engine);
+    const analysis = ['recommend', 'recommend-sol', 'review-sol', 'review-local', 'review-cloud', 'plan-baidu'].includes(job.requested_engine);
     const waiting = imagegen || (analysis && job.status === 'running');
     progressTrack.classList.toggle('is-indeterminate', waiting || (estimated && ['generating', 'codex', 'openai'].includes(job.stage) && pct >= 88));
     byId('progressPercent').textContent = waiting ? '—' : `${estimated ? '≈' : ''}${pct}%`;
@@ -1706,6 +1714,18 @@ async function checkHealth() {
     setupStatus.textContent = 'Codex no disponible o sin sesión';
     const data = await response.json();
     engineAvailability = data;
+    const en = document.documentElement.lang === 'en';
+    byId('providerStatus').textContent = data.config_error || ((en ? 'Local model · ' : 'Modelo local · ') + data.local_model);
+    for (let i = DIRECTED_ROUTES.length - 1; i >= 0; i--) {
+      if (DIRECTED_ROUTES[i][0].startsWith('provider:')) DIRECTED_ROUTES.splice(i,1);
+    }
+    const judges = byId('providerJudge');
+    judges.replaceChildren();
+    for (const [key, model] of Object.entries(data.provider_models || {})) {
+      const label = key + ' · ' + model;
+      DIRECTED_ROUTES.push(['provider:' + key, 'API · ' + label]);
+      judges.append(new Option(label, key, false, data.preferred_judge === key));
+    }
     for (const [key, title] of [['gemini','Gemini API'],['anthropic','Claude API']]) {
       const index = DIRECTED_ROUTES.findIndex(([id]) => id === key);
       if (index >= 0) DIRECTED_ROUTES.splice(index, 1);
@@ -1873,7 +1893,7 @@ function updateAllEngines() {
   const hideMasks = !byId('fitSettings').hidden && !selected.has('baidu-qwen');
   byId('maskOptions').hidden = hideMasks;
   byId('previewRegionsButton').hidden = hideMasks;
-  byId('allEngines').checked = Array.from(byId('engineChoices').querySelectorAll('input')).filter(input => !/^(codex|openai|gemini|anthropic)/.test(input.value)).every(input => input.checked);
+  byId('allEngines').checked = Array.from(byId('engineChoices').querySelectorAll('input')).filter(input => !/^(codex|openai|gemini|anthropic|provider:)/.test(input.value)).every(input => input.checked);
 }
 byId('engineChoices').addEventListener('change', event => {
   event.target.dataset.explicit = 'true';
@@ -1887,19 +1907,20 @@ byId('engineChoices').addEventListener('change', event => {
 });
 byId('allEngines').addEventListener('change', event => {
   for (const input of byId('engineChoices').querySelectorAll('input')) {
-    if (event.target.checked && /^(codex|openai|gemini|anthropic)/.test(input.value)) continue;
+    if (event.target.checked && /^(codex|openai|gemini|anthropic|provider:)/.test(input.value)) continue;
     input.checked = event.target.checked;
     input.dataset.explicit = 'true';
   }
 });
 function refreshMode() {
   const mode = byId('mode').value;
-  const local = mode === 'local';
+  const local = mode === 'local' || engineAvailability.cloud_enabled === false;
   for (const key of ['directedCloud','directedApi']) {
-    byId(key).parentElement.hidden = mode !== 'lab';
+    byId(key).parentElement.hidden = local || mode !== 'lab';
     if (mode !== 'lab') byId(key).checked = false;
   }
   byId('directedApiSettings').hidden = !byId('directedApi').checked;
+  byId('providerReview').hidden = byId('judgeBatch').hidden || byId('mode').value === 'local' || !byId('providerJudge').options.length;
   byId('judgeSol').hidden = local || byId('judgeBatch').hidden || !engineAvailability.codex_cli_ready;
   byId('compareCloud').parentElement.hidden = local;
   if (local) {
@@ -2042,7 +2063,7 @@ async function reopenSavedResults() {
     byId('compareReport').hidden = false;
     for (const job of results) {
       comparison = run;
-      run.label = job.requested_engine === 'openai'
+      run.label = ['cloud-llm','openai'].includes(job.requested_engine)
         ? job.result.engine
         : directedEngineLabel(job.requested_engine) || job.result.engine;
       run.currentCard = createBatchCard(job.requested_engine, run.label);
